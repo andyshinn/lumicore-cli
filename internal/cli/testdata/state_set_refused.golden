@@ -1,0 +1,8 @@
+$ lumicore state set --power off --dither x
+--- stderr
+error: transitions.dither: must be one of: fades always off fixed
+--- exit code 5
+$ lumicore state set --power off --dither x --json
+--- stderr
+{"error":{"code":"invalid_value","message":"must be one of: fades always off fixed","key":"transitions.dither"}}
+--- exit code 5

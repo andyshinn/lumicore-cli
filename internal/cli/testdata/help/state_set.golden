@@ -1,0 +1,23 @@
+Usage: lumicore state set [flags]
+
+Change what is given, in one step.
+
+Flags:
+  -h, --help                Show context-sensitive help.
+      --host=ADDRESS        Address of the device ($LUMICORE_HOST).
+      --profile=NAME        Use the device of this profile ($LUMICORE_PROFILE).
+      --token-file=PATH     Read the token of the device from this file,
+                            - for stdin (or $LUMICORE_TOKEN).
+      --json                Write JSON ($LUMICORE_JSON=1).
+      --yes                 Do not ask before deleting or replacing something.
+      --debug               Show the requests on stderr, without the token.
+
+      --power=on|off        on or off.
+      --brightness=N|N%     0 to 255, or 0% to 100%.
+      --fps=N               Target frame rate.
+      --switch-ms=MS        Transition time when the effect changes.
+      --value-ms=MS         Transition time when a value changes.
+      --interrupt=MODE      What a new change does to a running transition:
+                            blend, finish or cut.
+      --dither=MODE         When to dither: fades, always, off or fixed.
+      --transition-ms=MS    Transition time for this change only.

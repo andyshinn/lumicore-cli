@@ -1,0 +1,20 @@
+$ lumicore state get
+Power        on
+Brightness   10 (4%)
+Target FPS   60
+Switch time  1000 ms
+Value time   250 ms
+Interrupt    blend
+Dither       off
+$ lumicore state get --json
+{
+  "on": true,
+  "brightness": 10,
+  "target_fps": 60,
+  "transitions": {
+    "switch_ms": 1000,
+    "value_ms": 250,
+    "interrupt": "blend",
+    "dither": "off"
+  }
+}

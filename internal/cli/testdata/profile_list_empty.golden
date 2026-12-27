@@ -1,0 +1,6 @@
+$ lumicore profile list
+No profiles. Add one with: lumicore profile add <name> --host <address>
+$ lumicore profile list --json
+{
+  "profiles": []
+}
