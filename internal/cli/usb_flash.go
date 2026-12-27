@@ -2,27 +2,50 @@ package cli
 
 import (
 	"errors"
+	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/andyshinn/lumicore-cli/internal/flash"
 	"github.com/andyshinn/lumicore-cli/internal/output"
+	"github.com/andyshinn/lumicore-cli/internal/release"
 )
 
 // firmwareFlags choose what is installed, and what happens to what is on the board.
 type firmwareFlags struct {
-	Dir   string `help:"Folder with the files of a firmware release." placeholder:"FOLDER"`
-	Erase bool   `xor:"erase" help:"Erase everything first, also Wi-Fi, token, settings and effects."`
-	Keep  bool   `xor:"erase" help:"Keep Wi-Fi, token, settings and effects. Only if Lumicore is on the board already."`
+	Version string `help:"Install this release, also an older one." placeholder:"VERSION" xor:"release"`
+	Pre     bool   `help:"Install the newest release, also a pre-release." xor:"release"`
+	Dir     string `help:"Install the release in this folder." placeholder:"FOLDER" xor:"release"`
+	Erase   bool   `xor:"erase" help:"Erase everything first, also Wi-Fi, token, settings and effects."`
+	Keep    bool   `xor:"erase" help:"Keep Wi-Fi, token, settings and effects. Only if Lumicore is on the board already."`
 }
 
-// release opens the firmware. It is called before all questions.
-//
-// TODO(C3): --version, --pre and the latest release, with internal/release.
-func (f *firmwareFlags) release() (flash.Release, error) {
-	if f.Dir == "" {
-		return nil, output.Usage("--dir is needed: a folder with the files of a firmware release. Downloads are not built yet")
+// check finds wrong options without the network.
+func (f *firmwareFlags) check() error {
+	if f.Version != "" {
+		if _, err := release.ParseVersion(f.Version); err != nil {
+			return output.Usage("--version: %v", err)
+		}
 	}
-	return flash.OpenFolder(f.Dir)
+	return nil
+}
+
+// find opens the release: the latest one if no option says another. Its files are read once the chip is known.
+func (f *firmwareFlags) find(app *App) (*release.Release, error) {
+	if err := f.check(); err != nil {
+		return nil, err
+	}
+	if f.Dir == "" {
+		return app.release(f.Version, f.Pre)
+	}
+	found, err := release.Folder(f.Dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, &output.Error{
+			Exit: output.ExitError, Code: "bad_release", Message: fmt.Sprintf("there is no %s in %s", release.ManifestName, f.Dir),
+			Hint: "--dir takes a folder with all files of a firmware release.",
+		}
+	}
+	return found, err
 }
 
 // mustErase asks what to do with what is on the board, unless an option says it.
@@ -72,7 +95,7 @@ func (c *USBFlashCmd) Run(app *App) error {
 	if err != nil {
 		return err
 	}
-	release, err := c.release()
+	firmware, err := c.find(app)
 	if err != nil {
 		return err
 	}
@@ -80,7 +103,7 @@ func (c *USBFlashCmd) Run(app *App) error {
 	if err != nil {
 		return err
 	}
-	result, err := flashBoard(app, port, release, erase)
+	result, err := flashBoard(app, port, firmware, erase)
 	if err != nil {
 		return err
 	}
@@ -92,15 +115,19 @@ func (c *USBFlashCmd) Run(app *App) error {
 	})
 }
 
-// flashBoard writes a release to the board and starts it.
-func flashBoard(app *App, port string, release flash.Release, erase bool) (*flashResult, error) {
+// flashBoard writes a release to the board and starts it. All files are there and checked before the board is changed.
+func flashBoard(app *App, port string, firmware *release.Release, erase bool) (*flashResult, error) {
 	app.Out.Note("Connecting to the board")
 	chip, err := flash.Open(app.Ctx, app.env.USB.Flash, port, app.flashLog())
 	if err != nil {
 		return nil, err
 	}
 	defer chip.Close()
-	image, err := release.Image(chip.Model)
+	parts, err := firmware.Chip(chip.Model)
+	if err != nil {
+		return nil, err
+	}
+	image, err := flash.NewImage(parts, func(file release.File) ([]byte, error) { return app.readRelease(firmware, file) })
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +144,7 @@ func flashBoard(app *App, port string, release flash.Release, erase bool) (*flas
 		}
 		return nil, err
 	}
-	return &flashResult{port, chip.ID, chip.Model, chip.FlashSize, release.Version(), erase}, nil
+	return &flashResult{port, chip.ID, chip.Model, chip.FlashSize, firmware.Version, erase}, nil
 }
 
 func write(app *App, chip *flash.Chip, image *flash.Image, erase bool) error {

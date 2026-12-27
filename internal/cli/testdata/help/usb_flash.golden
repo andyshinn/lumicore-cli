@@ -13,7 +13,9 @@ Flags:
       --debug              Show the requests on stderr, without the token.
 
       --port=PORT          Serial port, if there are several ($LUMICORE_PORT).
-      --dir=FOLDER         Folder with the files of a firmware release.
+      --version=VERSION    Install this release, also an older one.
+      --pre                Install the newest release, also a pre-release.
+      --dir=FOLDER         Install the release in this folder.
       --erase              Erase everything first, also Wi-Fi, token, settings
                            and effects.
       --keep               Keep Wi-Fi, token, settings and effects. Only if

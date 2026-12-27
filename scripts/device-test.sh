@@ -417,6 +417,16 @@ if [[ -n $port ]]; then
     # Last, because it waits until the device is back in the network.
     check 0 ".id == \"$id\" and .profile == \"usb\"" usb setup --port "$port" --skip flash,wifi --name usb
     check 0 '.profiles[] | select(.name == "usb") | .has_token' profile list
+
+    # The LEDs: only their number, as above.
+    check 2 '.error.code == "usage"' usb setup --port "$port" --skip flash,wifi,profile --color-order rgg
+    config=$original_config
+    check 0 ".leds.led_count == $first" usb setup --port "$port" --skip flash,wifi,profile --led-count "$first"
+    check 0 '.uptime_s < 60' device info
+    put_back config "$config" "$first" || exit 1  # restore says what is lost
+    config=
+    check 0 '.restarted' device restart --profile usb
+    check 0 ". == $original_config" config get
 else
     echo "skip  the usb commands: LUMICORE_PORT is not set"
 fi

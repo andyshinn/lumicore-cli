@@ -25,7 +25,7 @@ const sectorSize = 0x1000
 
 // Error is a firmware or a chip that cannot be used, or a failure while writing.
 type Error struct {
-	Code    string // stable: bad_release, wrong_chip, flash_too_small, flash_size_unknown, no_bootloader, flash_failed
+	Code    string // stable: bad_release, unsupported_chip, flash_too_small, flash_size_unknown, no_bootloader, flash_failed
 	Message string
 	Hint    string
 }

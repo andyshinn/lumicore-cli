@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"slices"
+
+	"github.com/andyshinn/lumicore-cli/internal/release"
 )
 
 // Image is everything that is written to a chip.
@@ -20,6 +22,20 @@ type Part struct {
 	Kind   string
 	Offset uint32
 	Data   []byte
+}
+
+// NewImage puts together what a release has for a chip. read returns a file of the release. Chip.Check checks
+// what is in them.
+func NewImage(chip release.Chip, read func(release.File) ([]byte, error)) (*Image, error) {
+	image := &Image{MinFlashSize: chip.MinFlashSize, Mode: chip.FlashMode, Freq: chip.FlashFreq, Size: chip.FlashSize}
+	for _, file := range chip.Files {
+		data, err := read(file.File)
+		if err != nil {
+			return nil, err
+		}
+		image.Parts = append(image.Parts, Part{Kind: file.Kind, Offset: uint32(file.Offset), Data: data})
+	}
+	return image, nil
 }
 
 // Bytes is the size of all parts.
@@ -77,7 +93,7 @@ func overlapping(spans []span) (a, b span, found bool) {
 func (i *Image) check(model string) error {
 	chip, known := chips[model]
 	if !known {
-		return &Error{Code: "wrong_chip", Message: fmt.Sprintf("this program cannot install firmware on the chip %s", model)}
+		return &Error{Code: "unsupported_chip", Message: fmt.Sprintf("this program cannot install firmware on the chip %s", model)}
 	}
 	mode, knownMode := modeCodes[i.Mode]
 	freq, knownFreq := chip.freqs[i.Freq]
@@ -96,11 +112,11 @@ func (i *Image) check(model string) error {
 			return bad("the part %q at %#x is not valid", p.Kind, p.Offset)
 		}
 		switch p.Kind {
-		case "bootloader", "app":
+		case release.Bootloader, release.App:
 			if err := checkHeader(p, chip.id, mode, size<<4|freq); err != nil {
 				return err
 			}
-		case "partition-table", "otadata":
+		case release.PartitionTable, release.OTAData:
 		default:
 			return bad("the part %q is not known", p.Kind)
 		}
@@ -114,10 +130,10 @@ func (i *Image) check(model string) error {
 	if a, b, found := overlapping(written); found {
 		return bad("%s and %s overlap", a.name, b.name)
 	}
-	if int64(parts["bootloader"].Offset) != chip.bootloader || parts["partition-table"].Offset != tableOffset {
+	if int64(parts[release.Bootloader].Offset) != chip.bootloader || parts[release.PartitionTable].Offset != tableOffset {
 		return bad("the chip would not find the bootloader or the partition table")
 	}
-	return i.checkPartitions(parts["partition-table"].Data, written)
+	return i.checkPartitions(parts[release.PartitionTable].Data, written)
 }
 
 // checkHeader checks the header of a program for the chip. It must have the settings of the release, so the
@@ -146,7 +162,7 @@ func (i *Image) checkPartitions(table []byte, written []span) error {
 	if a, b, found := overlapping(partitions); found {
 		return bad("the partitions %s and %s overlap", a.name, b.name)
 	}
-	homes := map[string]string{"otadata": otaData, "app": firstSlot}
+	homes := map[string]string{release.OTAData: otaData, release.App: firstSlot}
 	for _, home := range homes {
 		if n := len(slices.DeleteFunc(slices.Clone(partitions), func(p span) bool { return p.name != home })); n != 1 {
 			return bad("the partition table has %d partitions for %s", n, home)

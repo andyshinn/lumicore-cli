@@ -3,24 +3,31 @@ Usage: lumicore usb setup [flags]
 Do everything for a new device: firmware, Wi-Fi and a profile.
 
 The password of the network is asked for, or comes from LUMICORE_WIFI_PASSWORD
-or stdin.
+or stdin. In a terminal, the options for the LEDs that are not given are asked
+for at the end. In a script they stay as they are.
 
 Flags:
-  -h, --help               Show context-sensitive help.
-      --host=ADDRESS       Address of the device ($LUMICORE_HOST).
-      --profile=NAME       Use the device of this profile ($LUMICORE_PROFILE).
-      --token-file=PATH    Read the token of the device from this file, - for
-                           stdin (or $LUMICORE_TOKEN).
-      --json               Write JSON ($LUMICORE_JSON=1).
-      --yes                Do not ask before deleting or replacing something.
-      --debug              Show the requests on stderr, without the token.
+  -h, --help                 Show context-sensitive help.
+      --host=ADDRESS         Address of the device ($LUMICORE_HOST).
+      --profile=NAME         Use the device of this profile ($LUMICORE_PROFILE).
+      --token-file=PATH      Read the token of the device from this file,
+                             - for stdin (or $LUMICORE_TOKEN).
+      --json                 Write JSON ($LUMICORE_JSON=1).
+      --yes                  Do not ask before deleting or replacing something.
+      --debug                Show the requests on stderr, without the token.
 
-      --port=PORT          Serial port, if there are several ($LUMICORE_PORT).
-      --dir=FOLDER         Folder with the files of a firmware release.
-      --erase              Erase everything first, also Wi-Fi, token, settings
-                           and effects.
-      --keep               Keep Wi-Fi, token, settings and effects. Only if
-                           Lumicore is on the board already.
-      --ssid=NAME          Name of the network. Without it you can choose one.
-      --name=NAME          Name of the new profile.
-      --skip=STEP,...      Steps to leave out: flash, wifi, profile.
+      --port=PORT            Serial port, if there are several ($LUMICORE_PORT).
+      --version=VERSION      Install this release, also an older one.
+      --pre                  Install the newest release, also a pre-release.
+      --dir=FOLDER           Install the release in this folder.
+      --erase                Erase everything first, also Wi-Fi, token, settings
+                             and effects.
+      --keep                 Keep Wi-Fi, token, settings and effects. Only if
+                             Lumicore is on the board already.
+      --ssid=NAME            Name of the network. Without it you can choose one.
+      --pixel-type=TYPE      Type of the LEDs, such as ws2812.
+      --data-pin=GPIO        GPIO of the data line.
+      --led-count=N          Number of LEDs.
+      --color-order=ORDER    Order of the colors, such as grb.
+      --name=NAME            Name of the new profile.
+      --skip=STEP,...        Steps to leave out: flash, wifi, profile, leds.

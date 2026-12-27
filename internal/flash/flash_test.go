@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/andyshinn/lumicore-cli/internal/flash"
+	"github.com/andyshinn/lumicore-cli/internal/release"
 	"github.com/andyshinn/lumicore-cli/internal/serial"
 	"github.com/andyshinn/lumicore-cli/internal/usbtest"
 )
@@ -30,11 +31,15 @@ func code(err error) string {
 func image(t *testing.T, chip string, change func(map[string]any)) (*flash.Image, string, error) {
 	t.Helper()
 	folder := usbtest.Release(t, change)
-	release, err := flash.OpenFolder(folder)
+	from, err := release.Folder(folder)
 	if err != nil {
 		t.Fatal(err)
 	}
-	image, err := release.Image(chip)
+	parts, err := from.Chip(chip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, err := flash.NewImage(parts, func(file release.File) ([]byte, error) { return from.Read(t.Context(), file, nil) })
 	return image, folder, err
 }
 
@@ -147,39 +152,15 @@ func TestFlashSize(t *testing.T) {
 	}
 }
 
-func TestRelease(t *testing.T) {
+func TestNewImage(t *testing.T) {
 	s3, _, err := image(t, "esp32s3", nil)
 	if err != nil || s3.Parts[0].Offset != 0 || s3.Size != "8MB" || s3.Freq != "80m" {
 		t.Errorf("got %+v, %v", s3, err)
 	}
-	if _, _, err := image(t, "esp32c3", nil); code(err) != "wrong_chip" {
+	broken := errors.New("broken")
+	parts := release.Chip{Files: []release.Part{{Kind: release.App}}}
+	if _, err := flash.NewImage(parts, func(release.File) ([]byte, error) { return nil, broken }); !errors.Is(err, broken) {
 		t.Errorf("got %v", err)
-	}
-
-	esp32 := func(m map[string]any) map[string]any { return m["chips"].(map[string]any)["esp32"].(map[string]any) }
-	file := func(m map[string]any, i int) map[string]any { return esp32(m)["files"].([]any)[i].(map[string]any) }
-	for name, change := range map[string]func(map[string]any){
-		"checksum":  func(m map[string]any) { file(m, 3)["sha256"] = "00" },
-		"size":      func(m map[string]any) { file(m, 3)["size"] = 1 },
-		"name":      func(m map[string]any) { file(m, 3)["name"] = "../app.bin" },
-		"no offset": func(m map[string]any) { delete(file(m, 3), "offset") },
-	} {
-		if _, _, err := image(t, "esp32", change); code(err) != "bad_release" {
-			t.Errorf("%s: got %v", name, err)
-		}
-	}
-
-	folder := t.TempDir()
-	if _, err := flash.OpenFolder(folder); code(err) != "bad_release" {
-		t.Errorf("got %v", err)
-	}
-	for _, text := range []string{"{", "{}", `{"version":"1","chips":{}}`} {
-		if err := os.WriteFile(filepath.Join(folder, "manifest.json"), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := flash.OpenFolder(folder); code(err) != "bad_release" {
-			t.Errorf("%s: got %v", text, err)
-		}
 	}
 }
 

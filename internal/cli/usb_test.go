@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/andyshinn/lumicore-cli/internal/apitest"
 	"github.com/andyshinn/lumicore-cli/internal/output"
+	"github.com/andyshinn/lumicore-cli/internal/release/releasetest"
 	"github.com/andyshinn/lumicore-cli/internal/serial"
 	"github.com/andyshinn/lumicore-cli/internal/usbtest"
 )
@@ -193,7 +196,12 @@ func TestUSBFlashAsksFirst(t *testing.T) {
 	s.fails(output.ExitUsage, "usage", "usb", "flash", "--dir", folder)
 	s.fails(output.ExitUsage, "usage", "usb", "flash", "--dir", folder, "--yes")
 	s.fails(output.ExitUsage, "usage", "usb", "flash", "--dir", folder, "--keep", "--erase")
-	s.fails(output.ExitUsage, "usage", "usb", "flash", "--keep")
+	for _, option := range []string{"--version=1.0.0", "--pre"} {
+		s.fails(output.ExitUsage, "usage", "usb", "flash", "--dir", folder, "--keep", option)
+	}
+	s.fails(output.ExitUsage, "usage", "usb", "flash", "--version", "1", "--keep")
+	s.releases = releasetest.Serve(t).Source("")
+	s.fails(output.ExitError, "no_release", "usb", "flash", "--keep")
 	s.fails(output.ExitUsage, "confirmation_needed", "usb", "flash", "--dir", folder, "--erase")
 	s.fails(output.ExitError, "bad_release", "usb", "flash", "--dir", t.TempDir(), "--keep")
 	s.terminal, s.input = true, "no\n"
@@ -227,7 +235,7 @@ func TestUSBFlashFails(t *testing.T) {
 		erased bool
 	}{
 		{"no_bootloader", output.ExitUnreachable, func(b *usbtest.Board) { b.Fail = "connect" }, false},
-		{"wrong_chip", output.ExitError, func(b *usbtest.Board) { b.ChipName = "ESP32-C3" }, false},
+		{"unsupported_chip", output.ExitError, func(b *usbtest.Board) { b.ChipName = "ESP32-C3" }, false},
 		{"flash_too_small", output.ExitError, func(b *usbtest.Board) { b.ChipName = "ESP32-S3" }, false},
 		{"flash_failed", output.ExitError, func(b *usbtest.Board) { b.Fail = "write" }, true},
 	} {
@@ -254,6 +262,7 @@ func ready(t *testing.T) (*session, *usbtest.Board, *apitest.Device) {
 	s, b := board(t)
 	d := apitest.New(t)
 	b.Token, b.Host = apitest.Token, d.Host()
+	s.clock = clockOf(d)
 	s.env["LUMICORE_WIFI_PASSWORD"] = b.Password
 	return s, b, d
 }
@@ -283,7 +292,7 @@ func TestUSBSetup(t *testing.T) {
 func TestUSBSetupAsks(t *testing.T) {
 	s, b, d := ready(t)
 	delete(s.env, "LUMICORE_WIFI_PASSWORD")
-	s.terminal, s.input, s.secret = true, "\nkeep\n1\n", b.Password
+	s.terminal, s.input, s.secret = true, "\nkeep\n1\n\n\n\n\n", b.Password
 	r := s.must("usb", "setup", "--dir", usbtest.Release(t, nil))
 	compare(t, "usb_setup_asks", strings.ReplaceAll(r.err+r.out, d.Host(), "192.0.2.10:8080"))
 	if !strings.Contains(s.readConfig(), "[profiles.lumicore]") {
@@ -325,7 +334,14 @@ func TestUSBSetupChecksFirst(t *testing.T) {
 	s.fails(output.ExitUsage, "usage", without("--name", 1)...)
 	s.fails(output.ExitUsage, "usage", without("--ssid", 1)...)
 	s.fails(output.ExitUsage, "usage", without("--keep", 0)...)
-	s.fails(output.ExitUsage, "usage", without("--dir", 1)...)
+	for _, wrong := range [][]string{
+		{"--pixel-type", "WS 2812"}, {"--data-pin", "x"}, {"--data-pin=-1"}, {"--led-count", "0"}, {"--color-order", "rgg"},
+		{"--color-order", ""}, {"--led-count", "5", "--skip", "leds"}, {"--version", "1"},
+	} {
+		s.fails(output.ExitUsage, "usage", append(without("--dir", 1), wrong...)...)
+	}
+	s.releases = releasetest.Serve(t).Source("")
+	s.fails(output.ExitError, "no_release", without("--dir", 1)...)
 	s.fails(output.ExitUsage, "usage", append(all, "--skip", "nope")...)
 	s.writeConfig("[profiles.desk]\nhost = \"192.0.2.1\"\n")
 	s.fails(output.ExitUsage, "confirmation_needed", all...)
@@ -439,4 +455,164 @@ func TestUSBSetupSaysHowToGoOn(t *testing.T) {
 	if _, err := os.Stat(s.configFile()); err == nil {
 		t.Error("a profile was stored")
 	}
+}
+
+// serveReleases publishes what is in a folder as each of the versions.
+func serveReleases(t *testing.T, s *session, versions ...string) *releasetest.Server {
+	t.Helper()
+	server := releasetest.Serve(t)
+	for _, version := range versions {
+		folder := usbtest.Release(t, func(m map[string]any) { m["version"] = version })
+		files, err := os.ReadDir(folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all := releasetest.Release{}
+		for _, file := range files {
+			if all[file.Name()], err = os.ReadFile(filepath.Join(folder, file.Name())); err != nil {
+				t.Fatal(err)
+			}
+		}
+		server.Publish(version, all)
+	}
+	s.releases = server.Source(t.TempDir())
+	return server
+}
+
+func TestUSBFlashDownloads(t *testing.T) {
+	s, b := board(t)
+	server := serveReleases(t, s, "0.1.0", "0.2.0", "0.3.0-rc.1")
+	for _, test := range []struct {
+		version string
+		options []string
+	}{
+		{"0.2.0", nil}, {"0.1.0", []string{"--version", "v0.1.0"}}, {"0.3.0-rc.1", []string{"--pre"}},
+	} {
+		r := s.must(append([]string{"usb", "flash", "--keep", "--json"}, test.options...)...)
+		if !strings.Contains(r.out, `"version": "`+test.version+`"`) {
+			t.Errorf("%v: got %s", test.options, r.out)
+		}
+	}
+	for _, path := range server.Paths() {
+		if strings.Contains(path, "esp32s3") {
+			t.Errorf("not needed: %s", path)
+		}
+	}
+	steps := b.Did()
+	s.fails(output.ExitError, "no_release", "usb", "flash", "--keep", "--version", "9.0.0")
+	if b.Did() != steps {
+		t.Errorf("the board was used: %s", b.Did())
+	}
+}
+
+// All files must be there before the board is erased.
+func TestUSBFlashDownloadFails(t *testing.T) {
+	s, b := board(t)
+	folder := usbtest.Release(t, nil)
+	damaged := releasetest.Release{}
+	for _, name := range []string{"manifest.json", "lumicore-esp32-bootloader.bin", "lumicore-esp32-partition-table.bin", "lumicore-esp32-otadata.bin"} {
+		text, err := os.ReadFile(filepath.Join(folder, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		damaged[name] = text
+	}
+	server := releasetest.Serve(t)
+	server.Publish("0.1.0", damaged)
+	s.releases = server.Source("")
+	s.fails(output.ExitError, "download_failed", "usb", "flash", "--erase", "--yes")
+	if err := os.WriteFile(filepath.Join(folder, "lumicore-esp32-app.bin"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.fails(output.ExitError, "bad_checksum", "usb", "flash", "--erase", "--yes", "--dir", folder)
+	if got := b.Did(); got != "loader, start, loader, start" {
+		t.Errorf("steps: %s", got)
+	}
+}
+
+func setupLEDs(s *session, options ...string) []string {
+	s.t.Helper()
+	return append([]string{"usb", "setup", "--skip", "flash", "--name", "desk", "--ssid", "Example"}, options...)
+}
+
+func TestUSBSetupLEDs(t *testing.T) {
+	s, _, d := ready(t)
+	r := s.must(setupLEDs(s, "--pixel-type", "ws2814", "--data-pin", "17", "--led-count", "144", "--color-order", "rgb")...)
+	if !strings.Contains(r.out, "LEDs: 144 of type ws2814 at GPIO 17, color order rgb") {
+		t.Errorf("got %s", r.out)
+	}
+	c := d.Config
+	if c.PixelType != "ws2814" || c.DataPin != 17 || c.LEDCount != 144 || c.ColorOrder != "rgb" || len(c.Relays) != 1 {
+		t.Errorf("got %+v", c)
+	}
+	if n := count(d, "POST", "/restart"); n != 1 {
+		t.Errorf("%d restarts", n)
+	}
+	// Without an option a script leaves them alone.
+	s, _, d = ready(t)
+	if r := s.must(setupLEDs(s, "--json")...); !strings.Contains(r.out, `"leds": null`) || count(d, "PUT", "/config")+count(d, "POST", "/restart") != 0 {
+		t.Errorf("got %s", r.out)
+	}
+	// Without a profile the token is still needed.
+	s, b, d := ready(t)
+	b.SSID = "Example"
+	s.must("usb", "setup", "--skip", "flash,wifi,profile", "--led-count", "5")
+	if d.Config.LEDCount != 5 || s.readConfig() != "" {
+		t.Errorf("got %+v", d.Config)
+	}
+	// If only the restart failed, the second run makes up for it.
+	s, _, d = ready(t)
+	at(d, "POST", "/restart", apitest.Drop)
+	if r := s.run(setupLEDs(s, "--led-count", "5")...); r.exit == 0 || !strings.Contains(r.err, "the config was saved, but the restart failed") {
+		t.Errorf("got %+v", r)
+	}
+	d.Update(func(d *apitest.Device) { d.ClearFaults() })
+	before := count(d, "POST", "/restart")
+	s.must(setupLEDs(s, "--led-count", "5", "--yes")...)
+	if n := count(d, "POST", "/restart"); n != before+1 {
+		t.Errorf("%d restarts", n-before)
+	}
+}
+
+func TestUSBSetupLEDsRefused(t *testing.T) {
+	s, _, d := ready(t)
+	old := d.Config
+	r := s.run(setupLEDs(s, "--data-pin", "6", "--led-count", "5")...)
+	want := "The profile desk is stored. Go on with: lumicore usb setup --port " + usbtest.Port +
+		" --skip flash,wifi,profile --data-pin VALUE --led-count 5\n"
+	if r.exit != output.ExitRefused || !strings.HasSuffix(r.err, want) || !strings.Contains(r.err, "data_pin") || !reflect.DeepEqual(d.Config, old) {
+		t.Errorf("got %+v", r)
+	}
+	if !strings.Contains(s.readConfig(), "[profiles.desk]") {
+		t.Error("no profile")
+	}
+	// Somebody else changes the config meanwhile.
+	at(d, "PUT", "/config", thenChange(d, func(d *apitest.Device) { d.Config.LEDCount = 7 }))
+	s.fails(output.ExitConflict, "config_changed", setupLEDs(s, "--led-count", "5", "--yes")...)
+	if d.Config.LEDCount != 7 {
+		t.Errorf("got %d LEDs", d.Config.LEDCount)
+	}
+}
+
+func TestUSBSetupAsksForLEDs(t *testing.T) {
+	s, _, d := ready(t)
+	// A count that is no number, a pin that does not work, one that the relay has, and a type that needs a clock pin.
+	s.terminal, s.input = true, "apa102\n6\nmany\n30\n\n12\n18\n17\n"
+	r := s.must(setupLEDs(s)...)
+	compare(t, "usb_setup_leds", strings.ReplaceAll(r.err+r.out, d.Host(), "192.0.2.10:8080"))
+	if c := d.Config; c.PixelType != "apa102" || c.DataPin != 17 || c.ClockPin != 18 || c.LEDCount != 30 || c.ColorOrder != "grb" {
+		t.Errorf("got %+v", c)
+	}
+	// What is given is not asked for.
+	s, _, d = ready(t)
+	s.terminal, s.input = true, "\n\n\n"
+	if r := s.must(setupLEDs(s, "--led-count", "9")...); strings.Contains(r.err, "Number of LEDs") || d.Config.LEDCount != 9 {
+		t.Errorf("got %+v", r)
+	}
+	s, _, d = ready(t)
+	s.terminal, s.input = true, ""
+	if r := s.run(setupLEDs(s)...); r.exit != output.ExitError || count(d, "PUT", "/config") != 0 {
+		t.Errorf("got %+v", r)
+	}
+	s.must(setupLEDs(s, "--skip", "leds", "--yes")...)
 }
