@@ -24,6 +24,9 @@ type Error struct {
 	Key     *string // the field that is wrong
 	Line    int     // in a script, 0 if none
 	Hint    string  // what to do about it, for people
+	// Located means that Message starts with a file and its line, as compilers write them. The text form
+	// is then Message alone, so that editors can jump there.
+	Located bool
 }
 
 func (e *Error) Error() string { return e.Message }
