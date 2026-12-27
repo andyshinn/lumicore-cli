@@ -192,6 +192,7 @@ func TestPresetRenameLosesNothing(t *testing.T) {
 		"another time":      answers(`{"name":"New","transition_ms":null,` + segments),
 		"another effect":    answers(`{"name":"New","transition_ms":700,"segments":[{"effect":"flow","params":{}}]}`),
 		"another value":     answers(`{"name":"New","transition_ms":700,` + strings.Replace(segments, "30", "31", 1)),
+		"nearly the value":  answers(`{"name":"New","transition_ms":700,` + strings.Replace(segments, "1.50", "1.50000000000000000001", 1)),
 		"cannot delete":     {fault(withPresets(t, "Old"), apitest.Pass, apitest.Pass, refuse), output.ExitRefused, "save_failed", "Old", "New", "Old|New"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -200,6 +201,17 @@ func TestPresetRenameLosesNothing(t *testing.T) {
 				t.Errorf("left: %s, want %s", got, test.left)
 			}
 		})
+	}
+}
+
+// The device may write the same numbers in another way.
+func TestPresetRenameWithOtherDigits(t *testing.T) {
+	d := withPresets(t, "Old")
+	d.Next(apitest.Pass, apitest.Answer(200, nil,
+		`{"segments":[{"params":{"extra":15e-1,"cooling":30.0},"effect":"fire"}],"transition_ms":700,"name":"New"}`))
+	on(t, d).must("preset", "rename", "Old", "New")
+	if got := changes(d); !strings.HasSuffix(got, "|DELETE /presets/Old") {
+		t.Errorf("sent %s", got)
 	}
 }
 

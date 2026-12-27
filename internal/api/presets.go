@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"reflect"
 	"slices"
 )
 
@@ -89,8 +88,7 @@ func hasFields(object json.RawMessage, fields Object) bool {
 		return false
 	}
 	for _, field := range fields {
-		var is, want any
-		if json.Unmarshal(got.Get(field.Name), &is) != nil || json.Unmarshal(field.Value, &want) != nil || !reflect.DeepEqual(is, want) {
+		if !sameJSON(got.Get(field.Name), field.Value) {
 			return false
 		}
 	}
