@@ -96,6 +96,9 @@ type Request struct {
 	Auth   bool // needs the token
 	// Timeout is for one try, with the answer. 0: 15 s.
 	Timeout time.Duration
+	// Progress is told how many bytes of the body were sent, from 0 again with each try. It is called by
+	// another goroutine, but never after Do has returned.
+	Progress func(sent int64)
 }
 
 func (r Request) reads() bool { return r.Method == http.MethodGet }
@@ -169,13 +172,17 @@ func (c *Client) send(ctx context.Context, transport *http.Transport, req Reques
 	defer cancel()
 
 	base := url.URL{Scheme: "http", Host: c.host}
-	var body io.Reader
+	var body io.Reader // a type that NewRequest knows, so that it sets the length and can repeat it
 	if req.Body != nil {
 		body = bytes.NewReader(req.Body)
 	}
 	out, err := http.NewRequestWithContext(limited, req.Method, base.String()+basePath+req.Path, body)
 	if err != nil {
 		return nil, fmt.Errorf("cannot make the request: %w", err)
+	}
+	if req.Progress != nil && req.Body != nil {
+		stop := reportProgress(out, req.Progress)
+		defer stop()
 	}
 	for name, values := range req.Header {
 		out.Header[name] = values
