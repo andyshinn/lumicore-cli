@@ -477,7 +477,6 @@ A tag `v<version>` runs GoReleaser. CLI versions are independent of firmware ver
 
 - The archives have the completions, the licenses and the README. The packages and the cask install the completions, the install script only the program.
 - `mise run snapshot` makes all of it in `dist` without publishing, and `mise run packages` also installs it in containers.
-
 - GoReleaser has deprecated Homebrew formulas for prebuilt binaries, so the tap, `andyshinn/homebrew-lumicore`, has a cask.
   It is only for macOS: on Linux there are the packages and the script. It is not changed by a pre-release.
 - **macOS builds are not signed.** The cask removes the quarantine mark after the install, with an `install_steps` hook as GoReleaser documents. The install
