@@ -42,6 +42,11 @@ type Device struct {
 	State State
 
 	// C1: effects, segments, palettes, presets, relays
+	Effects  []Effect
+	Segment  Segment
+	Palettes []Palette
+	Presets  []Preset
+	Relays   []Relay
 
 	// C2: live scripts
 
@@ -67,6 +72,10 @@ func New(t testing.TB) *Device {
 	d.routes = append(d.routes, infoRoutes()...)
 
 	d.routes = append(d.routes, stateRoutes()...)
+
+	d.Effects, d.Palettes, d.Relays = newEffects(), newPalettes(), newRelays()
+	d.Segment = newSegment(d.Effects)
+	d.routes = slices.Concat(d.routes, effectRoutes(), segmentRoutes(), paletteRoutes(), presetRoutes(), relayRoutes())
 
 	d.server = httptest.NewServer(http.HandlerFunc(d.serve))
 	t.Cleanup(d.server.Close)
