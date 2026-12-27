@@ -5,6 +5,17 @@ runs effect scripts on them while you write them. It is one program without depe
 
 ## Install
 
+**There is no release yet**, neither of this program nor of the firmware. Until then, only this works, with
+[mise](https://mise.jdx.dev):
+
+```bash
+git clone https://github.com/andyshinn/lumicore-cli && cd lumicore-cli
+mise trust && mise install && mise run build   # makes ./lumicore
+```
+
+`lumicore usb setup` and `lumicore device update` then need firmware that you built: see `--dir` and `--file` in their help.
+Everything below in this section is for the first release.
+
 **macOS**, with Homebrew:
 
 ```bash
@@ -85,7 +96,8 @@ lumicore device update
 lumicore effect dev myfire.lua
 ```
 
-This runs the script on the device each time you save it. Errors are shown as `myfire.lua:12: message`, and the last good version goes on.
+This runs the script on the device each time you save it. Errors are shown as `myfire.lua:12: message`.
+If the device refuses a script, the last good version goes on. If a script fails while it runs, the old effect comes back until the next save.
 Nothing is stored on the device. Ctrl-C brings the old effect back. To store the script:
 
 ```bash
@@ -106,12 +118,12 @@ Without any of them it is an error.
 | `LUMICORE_PORT` | Serial port for `lumicore usb` |
 | `LUMICORE_WIFI_PASSWORD` | For `lumicore usb setup` and `lumicore usb wifi` |
 
-Profiles are in `~/.config/lumicore/config.toml`, on Windows in `%AppData%\lumicore`. The file has the tokens, so keep it to yourself.
+Profiles are in `~/.config/lumicore/config.toml`, or in `$XDG_CONFIG_HOME/lumicore` if that is set, and on Windows in `%AppData%\lumicore`. The file has the tokens, so keep it to yourself.
 
 ## Scripts
 
 With `--json`, stdout has one JSON document, and errors are JSON on stderr: `{"error": {"code": "...", "message": "..."}}`. Commands that go on, such as
-`effect dev`, write one object per line. Nothing asks questions. Commands that delete something need `--yes`.
+`effect dev`, write one object per line. `completion` always writes the script for the shell. Nothing asks questions. Commands that delete something need `--yes`.
 
 | Exit code | |
 |---|---|
