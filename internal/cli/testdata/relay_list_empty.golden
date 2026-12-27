@@ -1,0 +1,6 @@
+$ lumicore relay list
+The device has no relays
+$ lumicore relay list --json
+{
+  "relays": []
+}

@@ -1,0 +1,7 @@
+$ lumicore effect timing fire default
+fire has no time of its own any more
+$ lumicore effect timing fire default --json
+{
+  "slug": "fire",
+  "saved_transition_ms": null
+}

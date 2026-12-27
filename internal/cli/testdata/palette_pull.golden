@@ -1,0 +1,28 @@
+$ lumicore palette pull dusk
+{
+  "name": "Dusk & Dawn",
+  "stops": [
+    {
+      "at": 0,
+      "color": "#1e005a"
+    },
+    {
+      "at": 255,
+      "color": "#ff9628"
+    }
+  ]
+}
+$ lumicore palette pull dusk --json
+{
+  "name": "Dusk & Dawn",
+  "stops": [
+    {
+      "at": 0,
+      "color": "#1e005a"
+    },
+    {
+      "at": 255,
+      "color": "#ff9628"
+    }
+  ]
+}

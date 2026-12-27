@@ -1,0 +1,24 @@
+$ lumicore palette show dusk
+Palette  dusk, user
+Name     Dusk & Dawn
+
+At   Color
+0    #1e005a
+255  #ff9628
+$ lumicore palette show dusk --json
+{
+  "slug": "dusk",
+  "builtin": false,
+  "hash": "c47706802f08b771a74869d55f51859026309c055d9968e4cf48ea05d6e9791c",
+  "name": "Dusk & Dawn",
+  "stops": [
+    {
+      "at": 0,
+      "color": "#1e005a"
+    },
+    {
+      "at": 255,
+      "color": "#ff9628"
+    }
+  ]
+}

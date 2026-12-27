@@ -1,7 +1,7 @@
 # Lumicore CLI — Design
 
 **First written:** 2026-12-27
-**Status:** C0, C2, C3 and C5 are done (2026-12-27).
+**Status:** C0, C1, C2, C3 and C5 are done (2026-12-27).
 **Goal:** One binary, `lumicore`, to flash, set up, control and update a Lumicore LED controller and to develop
 effects for it, for people, scripts and agents.
 
@@ -45,13 +45,13 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 |---|---|
 | `state get` | Power, brightness, target FPS, transitions |
 | `state set [--power on\|off] [--brightness 0-255\|N%] [--fps N] [--switch-ms N] [--value-ms N] [--interrupt X] [--dither X] [--transition-ms N]` | Changes only what is given, in one request |
-| `segment get <n>`, `segment set <n> [--effect S] [-p key=value]... [--reset]` | Effect and its parameters. `--reset` goes back to the defaults first |
+| `segment get <n>`, `segment set <n> [--effect S] [-p key=value]... [--reset] [--transition-ms N]` | Effect and its parameters. `--reset` sets all others to their defaults |
 | `effect list`, `effect show <slug>` | Catalogue; parameters with type, range and default |
 | `effect push <file> [--slug S]` **T**, `effect pull <slug> [-o file]`, `effect delete <slug>` **T** | Upload, download, remove |
 | `effect dev <file> [--segment n] [--push]` **T** | Run on each save, without storing it (§6.2) |
 | `effect timing <slug> <ms\|default>` | The user's transition time for an effect |
-| `palette list`, `show`, `push <file>`, `pull <slug>`, `delete <slug>` | User palettes, as the JSON of FW §6.6 |
-| `preset list`, `save <name>`, `apply <name>`, `rename <old> <new>`, `delete <name>` | FW §6.7 |
+| `palette list`, `show <slug>`, `push <file> [--slug S]`, `pull <slug> [-o file]`, `delete <slug>` | Palettes, as the JSON of FW §6.6 (§2.2) |
+| `preset list`, `save <name> [--transition-ms N]`, `apply <name> [--transition-ms N]`, `rename <old> <new>`, `delete <name>` | FW §6.7 (§2.3) |
 | `relay list`, `relay set <n> <on\|off>` | FW §6.2 |
 | `config get [key]`, `config set <key=value>... [--restart]` **T**, `config edit [--restart]` **T**, `config apply <file> [--restart \| --dry-run]` **T** | Device config (§5.3) |
 | `device discover` | Lists devices found with mDNS (§5.2) |
@@ -64,13 +64,41 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 
 - `config` is always the device's. The CLI's own settings are only `profile`.
 - Commands that change the light take `--transition-ms`, if the endpoint accepts it (FW §6.3).
-- `segment set` reads the effect's schema to know the type of each `-p` value. An unknown key or a wrong type is
-  reported before anything is sent, with the valid ones. The device still has the last word.
+- `segment set` reads the effect's schema to know the type of each `-p` value (§2.1).
 - `effect show` and parameters are generated from the schema. The CLI has no code for any single effect.
-- Commands that delete something, replace a profile or erase flash ask first in a terminal. Without a terminal they need `--yes`.
+- Commands that delete something, replace a profile, a preset or a different local file, or erase flash ask first in a terminal. Without a
+  terminal they need `--yes`. `push` does not ask: replacing the version on the device is what it is for.
 - A command that is not built yet is not in the help. Calling it is exit code 2 with the code `not_built`.
 - An option with an empty value, such as `--host "$UNSET"`, is an error. Otherwise the default device would be used instead.
   An empty env variable counts as not set.
+
+### 2.1 Values of parameters
+
+- `segment set` gives each value the type in the schema: `count=5`, `reverse=true`, `palette=ocean`, `color=#ff8000`. Lists have
+  commas, `center=0.5,1`, which needs no quotes in a shell. `segment get` and `effect show` write values in the same way.
+- An unknown key or a wrong type is reported before anything is sent, an unknown key with the valid ones. That is exit code 2, with the codes and keys
+  of the device: `unknown_key`, `invalid_type`, `duplicate_key` and `params.count`. Ranges, options and palettes are left to the device, which is exit code 5.
+- `--reset` sends the defaults of the schema, with the values of `-p` in their place, in one request. Choosing the effect that runs
+  already would keep its values. Without `--effect` it is for the effect that is selected.
+- While a live script runs there is no schema (§6.2). A value is then sent as JSON if it is JSON, as a list if it is one with commas, and
+  otherwise as a string. If `GET /segments/{n}` shows a string for that key now, it is always sent as one. `--reset` is the error `no_schema`,
+  because the defaults are not known, unless `--effect` ends the live script.
+
+### 2.2 Palettes
+
+- `palette pull` writes the object with `name` and `stops` to stdout or to `-o`, and `push` takes exactly that, `-` for stdin with `--slug`.
+  On stdout it is the same JSON with and without `--json`. With `-o` the result has `slug`, `hash` and `file`.
+  A file that is replaced is only replaced when the new one is complete.
+- `push` removes the spaces, because the device counts them too. The slug is the file name without `.json`, or `--slug`.
+
+### 2.3 Presets
+
+- The names of new presets are sent as NFC (FW §6.7). To find a preset, the name counts as it was given first, then as NFC, then any that has the
+  same NFC: other clients may have saved it differently, and it must be possible to delete it.
+- `preset rename` stores the entry of the list under the new name, with all its fields, and deletes the old one only if the device
+  answers with the same preset. If that `DELETE` fails, both are there and the error says so. It needs room for one more preset for a moment. A damaged preset cannot be renamed.
+- `preset save` and `rename` look at the list and ask before they replace another preset. The device cannot do that check together with the
+  change, so one that somebody saves in the same moment can still be replaced.
 
 ---
 
@@ -151,6 +179,9 @@ The **token** comes from `--token-file <path>` (`-` is stdin), then `LUMICORE_TO
 - If a profile has an `id`, commands with the token first compare it with `GET /info`. An address can move to another
   device, which must not get the token. This also applies to a token from `--token-file` or `LUMICORE_TOKEN`.
   The token only goes over a connection on which the device has just told its `id`, so each request with it has a `GET /info` before it.
+- Without an `id` in the profile, the device that answers the first request of a command with the token is the one for the whole command
+  (`KeepDevice` in `internal/api`). If another one has the address later, such as after a restart, a download or an hour in the editor,
+  the command ends with `wrong_device`, and that device gets neither the token nor a change.
 - `401` never deletes a stored token.
 - The API is plain HTTP, so a sniffer on the network can read the token. `profile add` says so.
 
@@ -232,7 +263,8 @@ Version 1 of `miekg/dns` only gets fixes; version 2 is on Codeberg. That is enou
 - `config set` takes top-level fields and types them like the current value. Relays are changed with `edit` or `apply`.
 - `config edit` opens `$VISUAL` or `$EDITOR`, or else `vi`, on Windows `notepad`. If the device refuses the text, the editor opens again
   with the error on top, as a comment. Closing it without a change gives up. The text is never lost: on giving up, on a 412 and on any
-  other error its path is printed, and `config apply` takes that file with its comment.
+  other error its path is printed, and `config apply` takes that file with its comment. The file is only replaced when the new text is complete.
+  - `sh` reads the command of the editor, so it can have options and quotes. On Windows the CLI splits it at spaces outside of double quotes.
   - It needs a terminal and does not work with `--json`, because it is a question to the user.
 - `config apply` takes the output of `config get --json`, `-` for stdin. It shows the differences first, on stderr. `--dry-run` stops there,
   has them as its result, and needs no token. It cannot find wrong values: only the device checks those, when it gets them.
@@ -242,7 +274,7 @@ Version 1 of `miekg/dns` only gets fixes; version 2 is on Codeberg. That is enou
   `restart_required` as false. If only the restart fails, the message says that the config was saved.
 
 **Restart.** The CLI sees one by the uptime in `/info`, compared with the time since an earlier answer, and only of the device with the same `id`.
-If the connection breaks at the request, it looks for a restart too, for 6 s, before it reports the error.
+It waits 60 s at most: a request that still runs then is stopped. If the connection breaks at the request, it looks for a restart too, for 6 s, before it reports the error.
 
 ### 5.4 Update
 
@@ -270,7 +302,12 @@ If the connection breaks at the request, it looks for a restart too, for 6 s, be
   60 requests per hour and address. It takes the highest version of the last 30 releases.
 - Files are cached in `$XDG_CACHE_HOME/lumicore/releases/<version>`, `~/.cache` without it, also on macOS, and `%LocalAppData%` on Windows. A file from the cache is
   checked like a downloaded one. The manifest is always asked for, and the cached one used only if GitHub does not answer, with `--version`.
-- Names, versions and sizes in the manifest are checked, because they become paths. A redirect from https to http is refused. A download that stands still
+  A manifest is only stored after it was checked, so a bad answer never replaces a good one.
+- Names, versions and sizes in the manifest are checked, because they become paths. The rules for names are those of all systems: no two that
+  differ only in case, no `CON` or `nul.bin`, no dot at the end. A file has 32 MB at most, and the manifest 1 MB.
+- From a folder, only regular files in it are read (`os.Root`). A link that leads out of it is an error, and so is a file longer than the manifest says,
+  before anything of it is read. The same goes for the cache.
+- A redirect from https to http is refused. A download that stands still
   for 30 s is an error.
 - `HTTPS_PROXY` is used here, unlike for devices.
 
@@ -405,9 +442,11 @@ internal/flash/      wrapper around espflasher
   has its own clock, so tests of a 3 minute wait take no time.
 - `internal/release/releasetest` makes images and releases, and serves them at the addresses of GitHub.
 - `LUMICORE_TEST_HOST=<address> go test ./internal/apitest` sends the same requests to a real device, to check that the fake one still behaves like it.
+  A config that must be refused goes there with an `If-Match` that never fits, so that it is not saved even if the device takes it.
 - Golden files for help, text and JSON output of each command.
 - Improv and the token line are tested on recorded bytes, with a made-up token.
-- `scripts/device-test.sh` runs the built binary against a real board. It restores state and config afterwards. With an app image it also tests
+- `scripts/device-test.sh` runs the built binary against a real board. It restores state and config afterwards. Of the config it
+  only changes `led_count`, never a pin, and it puts it back only if nobody else has changed it. With an app image it also tests
   updates: a damaged image, one that crashes (made from it by `scripts/crash-image`), and the image itself, which the board keeps. It uses the
   firmware's `scripts/with-board.sh`, because other threads share the board.
 - CI runs the tests on macOS, Linux and Windows.
@@ -430,7 +469,7 @@ A tag `v<version>` runs GoReleaser. CLI versions are independent of firmware ver
 - The install script checks the SHA-256 and installs to `~/.local/bin` without `sudo`, unless told otherwise.
 - The container is for network commands. mDNS and USB do not work in it without extra options.
 - `lumicore version` also shows the firmware of the device if a host is set. If that does not answer, it is only a warning. A wrong choice of the device is an error. The oldest supported firmware is the first
-  release. If an endpoint is missing, the error names the firmware version instead of showing a bare 404.
+  release. If an endpoint is missing, the error says that the firmware does not have the function, instead of showing a bare 404.
 
 ---
 

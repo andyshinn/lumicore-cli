@@ -3,9 +3,9 @@ x.lua:2: unexpected symbol near '-'
 x.lua: running
 x.lua:5: attempt to call a nil value (global 'x')
 x.lua: running
-x.lua: not running, the segment shows flow. Save the file to run it again
+x.lua: not running, the segment shows comets. Save the file to run it again
 x.lua: running
-Ended. The segment shows flow
+Ended. The segment shows comets
 Stored x: Test
 --- stderr
 {"event":"running","hash":"50d409217f86f88c9ed92600ed0af3bbef61eb021bde1f7ee03821c8c1e9b36c","segment":{"effect":null,"params":{},"error":null,"live":true,"hash":"50d409217f86f88c9ed92600ed0af3bbef61eb021bde1f7ee03821c8c1e9b36c"}}
@@ -13,8 +13,8 @@ Stored x: Test
 {"event":"running","hash":"d783957a15f36e36a64bb5356ededb6f8154d6360e002f0da9a48c9c30c86770","segment":{"effect":null,"params":{},"error":null,"live":true,"hash":"d783957a15f36e36a64bb5356ededb6f8154d6360e002f0da9a48c9c30c86770"}}
 {"event":"failed","error":{"code":"script_error","message":"x.lua:5: attempt to call a nil value (global 'x')","line":5}}
 {"event":"running","hash":"50d409217f86f88c9ed92600ed0af3bbef61eb021bde1f7ee03821c8c1e9b36c","segment":{"effect":null,"params":{},"error":null,"live":true,"hash":"50d409217f86f88c9ed92600ed0af3bbef61eb021bde1f7ee03821c8c1e9b36c"}}
-{"event":"lost","segment":{"effect":"flow","params":{},"error":null}}
+{"event":"lost","segment":{"effect":"comets","params":{"count":3,"size":2,"bounce":false,"reverse":false,"palette":"neon"},"error":null}}
 {"event":"running","hash":"837b8cc396f2c2b341c535019bcc53562e5e76307210c920ac88abebb8bf3d0f","segment":{"effect":null,"params":{},"error":null,"live":true,"hash":"837b8cc396f2c2b341c535019bcc53562e5e76307210c920ac88abebb8bf3d0f"}}
-{"event":"ended","segment":{"effect":"flow","params":{},"error":null}}
+{"event":"ended","segment":{"effect":"comets","params":{"count":3,"size":2,"bounce":false,"reverse":false,"palette":"neon"},"error":null}}
 {"event":"pushed","effect":{"slug":"x","builtin":false,"name":"Test","version":1,"hash":"837b8cc396f2c2b341c535019bcc53562e5e76307210c920ac88abebb8bf3d0f"}}
 --- stderr

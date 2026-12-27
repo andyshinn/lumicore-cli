@@ -1,0 +1,8 @@
+$ lumicore segment get 1
+--- stderr
+error: there is no segment 1
+--- exit code 5
+$ lumicore segment get 1 --json
+--- stderr
+{"error":{"code":"not_found","message":"there is no segment 1"}}
+--- exit code 5

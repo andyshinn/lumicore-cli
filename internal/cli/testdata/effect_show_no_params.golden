@@ -1,0 +1,21 @@
+$ lumicore effect show comets
+Effect   comets, built in
+Name     Comets
+Version  1
+By       Lumicore (MIT)
+$ lumicore effect show comets --json
+{
+  "slug": "comets",
+  "builtin": true,
+  "hash": "edce8955ddcebf247c54ecbadcacb4ed20c8df85877717ad1935ac982ee56c02",
+  "name": "Comets",
+  "version": 1,
+  "attribution": "Lumicore (MIT)",
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "saved_transition_ms": null
+}

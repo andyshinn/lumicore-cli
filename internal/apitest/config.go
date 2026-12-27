@@ -19,24 +19,24 @@ const (
 
 // Config is what GET /config answers. Its fields are in the order of the device.
 type Config struct {
-	DeviceName       string  `json:"device_name"`
-	Hostname         string  `json:"hostname"`
-	MDNSEnabled      bool    `json:"mdns_enabled"`
-	PixelType        string  `json:"pixel_type"`
-	ColorOrder       string  `json:"color_order"`
-	WhitePosition    string  `json:"white_position"`
-	DataPin          int     `json:"data_pin"`
-	ClockPin         int     `json:"clock_pin"`
-	LEDCount         int     `json:"led_count"`
-	ButtonPin        int     `json:"button_pin"`
-	CurrentLimitMA   int     `json:"current_limit_ma"`
-	ChannelMA        int     `json:"channel_ma"`
-	BrightnessFactor int     `json:"brightness_factor"`
-	Relays           []Relay `json:"relays"`
+	DeviceName       string        `json:"device_name"`
+	Hostname         string        `json:"hostname"`
+	MDNSEnabled      bool          `json:"mdns_enabled"`
+	PixelType        string        `json:"pixel_type"`
+	ColorOrder       string        `json:"color_order"`
+	WhitePosition    string        `json:"white_position"`
+	DataPin          int           `json:"data_pin"`
+	ClockPin         int           `json:"clock_pin"`
+	LEDCount         int           `json:"led_count"`
+	ButtonPin        int           `json:"button_pin"`
+	CurrentLimitMA   int           `json:"current_limit_ma"`
+	ChannelMA        int           `json:"channel_ma"`
+	BrightnessFactor int           `json:"brightness_factor"`
+	Relays           []RelayConfig `json:"relays"`
 }
 
-// Relay is one in Config. Which fields are there depends on the mode.
-type Relay struct {
+// RelayConfig is one in Config. Which fields are there depends on the mode.
+type RelayConfig struct {
 	Name          string  `json:"name"`
 	Pin           int     `json:"pin"`
 	Mode          string  `json:"mode"`
@@ -54,7 +54,7 @@ func newConfig() Config {
 	return Config{
 		DeviceName: "Lumicore", Hostname: "lumicore", MDNSEnabled: true, PixelType: "ws2812", ColorOrder: "grb",
 		WhitePosition: "auto", DataPin: 16, ClockPin: -1, LEDCount: 60, CurrentLimitMA: 400, ChannelMA: 20, BrightnessFactor: 100,
-		Relays: []Relay{{Name: "Strip power", Pin: 12, Mode: "light", MinIntervalMS: 1000, SettleMS: &settle, OffDelayMS: &delay}},
+		Relays: []RelayConfig{{Name: "Strip power", Pin: 12, Mode: "light", MinIntervalMS: 1000, SettleMS: &settle, OffDelayMS: &delay}},
 	}
 }
 
@@ -88,7 +88,7 @@ func putConfig(d *Device, r Request) response {
 	}
 	next := Config{
 		MDNSEnabled: d.Config.MDNSEnabled, WhitePosition: d.Config.WhitePosition, CurrentLimitMA: d.Config.CurrentLimitMA,
-		ChannelMA: d.Config.ChannelMA, BrightnessFactor: d.Config.BrightnessFactor, Relays: []Relay{},
+		ChannelMA: d.Config.ChannelMA, BrightnessFactor: d.Config.BrightnessFactor, Relays: []RelayConfig{},
 	}
 	seen := map[string]bool{}
 	for _, f := range fields {
@@ -163,7 +163,7 @@ func configField(f field, next *Config) *response {
 	return f.unknown()
 }
 
-func configRelays(f field, out *[]Relay) *response {
+func configRelays(f field, out *[]RelayConfig) *response {
 	var items []json.RawMessage
 	if json.Unmarshal(f.value, &items) != nil || f.value[0] != '[' {
 		return refuse(keyFailure(http.StatusBadRequest, "invalid_type", "must be an array", f.key))
@@ -186,8 +186,8 @@ func configRelays(f field, out *[]Relay) *response {
 	return nil
 }
 
-func configRelay(key string, fields []field) (Relay, *response) {
-	r := Relay{Mode: "manual", MinIntervalMS: 1000}
+func configRelay(key string, fields []field) (RelayConfig, *response) {
+	r := RelayConfig{Mode: "manual", MinIntervalMS: 1000}
 	for _, f := range fields {
 		if f.name == "mode" {
 			if bad := f.oneOf([]string{"manual", "light"}, &r.Mode); bad != nil {

@@ -44,8 +44,8 @@ func (c *EffectPushCmd) Run(app *App) error {
 }
 
 // pushScript stores a script, unless the device has exactly this one. path is for the errors.
-func pushScript(ctx context.Context, client *api.Client, path, slug string, source []byte) (stored api.Result[api.Script], same bool, err error) {
-	stored, found, err := client.FindScript(ctx, slug)
+func pushScript(ctx context.Context, client *api.Client, path, slug string, source []byte) (stored api.Result[api.EffectEntry], same bool, err error) {
+	stored, found, err := client.FindEffect(ctx, slug)
 	if err != nil {
 		return stored, false, err
 	}
@@ -56,7 +56,7 @@ func pushScript(ctx context.Context, client *api.Client, path, slug string, sour
 	return stored, false, scriptError(err, path, slug)
 }
 
-func printPushed(t *output.Text, script api.Script, same bool) {
+func printPushed(t *output.Text, script api.EffectEntry, same bool) {
 	if same {
 		t.Line("%s is on the device already, nothing was sent", script.Slug)
 		return
@@ -78,7 +78,7 @@ func (c *EffectPullCmd) Run(app *App) error {
 	}
 	source, err := client.ScriptSource(app.Ctx, c.Slug)
 	if err != nil {
-		return err
+		return notFound(err, effectHint, "there is no effect %s", c.Slug)
 	}
 	if c.File != "" && c.File != "-" {
 		if err := saveFile(app, c.File, source); err != nil {
@@ -120,7 +120,7 @@ func (c *EffectDeleteCmd) Run(app *App) error {
 		return err
 	}
 	if err := client.DeleteScript(app.Ctx, c.Slug); err != nil {
-		return err
+		return notFound(err, effectHint, "there is no effect %s", c.Slug)
 	}
 	return app.Out.Result(map[string]string{"deleted": c.Slug}, func(t *output.Text) {
 		t.Line("Deleted the effect %s", c.Slug)

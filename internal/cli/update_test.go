@@ -228,10 +228,7 @@ func TestDeviceUpdateOtherDevice(t *testing.T) {
 	}
 	// After the upload: that device never confirms.
 	d := apitest.New(t)
-	at(d, "POST", "/ota", func(w http.ResponseWriter, r apitest.Request) bool {
-		d.Info.ID = "ffffffffffff"
-		return false
-	})
+	at(d, "POST", "/ota", moves(d))
 	tokenSession(t, d).fails(output.ExitUpdate, "not_confirmed", args...)
 }
 
