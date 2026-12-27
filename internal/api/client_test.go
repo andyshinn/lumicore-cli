@@ -159,6 +159,26 @@ func TestTokenStaysOnTheCheckedConnection(t *testing.T) {
 	}
 }
 
+// A .local name can move to another device while its address is still remembered.
+func TestLocalNameGetsTheTokenOnlyAfterTheCheck(t *testing.T) {
+	api.LocalName(t)
+	d := apitest.New(t)
+	host := strings.Replace(d.Host(), "127.0.0.1", "lumicore.local", 1)
+	c := api.New(host, api.Options{Token: apitest.Token, ExpectID: d.Info.ID})
+	if err := c.CheckToken(t.Context()); err != nil || !sentToken(d) {
+		t.Fatalf("got %v", err)
+	}
+	before := len(d.Requests())
+	d.Update(func(d *apitest.Device) { d.Info.ID = "ffffffffffff" })
+	var wrong *api.WrongDeviceError
+	if err := c.CheckToken(t.Context()); !errors.As(err, &wrong) {
+		t.Errorf("got %v", err)
+	}
+	if got := paths(d)[before:]; !slices.Equal(got, []string{"GET /info"}) {
+		t.Errorf("the other device got %v", got)
+	}
+}
+
 func TestOnlyADeviceGetsTheToken(t *testing.T) {
 	for _, id := range []string{"server", "0102A3040ABC", "0102a3040abc0", ""} {
 		d := apitest.New(t)
