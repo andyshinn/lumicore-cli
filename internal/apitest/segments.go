@@ -13,6 +13,8 @@ type Segment struct {
 	Error  string // of the script
 	// Script is a live script that runs. Params are then its values.
 	Script *Effect
+	// Selected are the values of Effect meanwhile. They return after the script.
+	Selected Values
 }
 
 func newSegment(effects []Effect) Segment {
@@ -21,6 +23,9 @@ func newSegment(effects []Effect) Segment {
 
 // RunScript lets a live script run, as PUT /segments/0/live does. Call it within Update.
 func (d *Device) RunScript(script Effect) {
+	if d.Segment.Script == nil {
+		d.Segment.Selected = d.Segment.Params
+	}
 	d.Segment.Script, d.Segment.Params = &script, script.defaults()
 }
 
@@ -116,10 +121,13 @@ func (d *Device) selectEffect(slug *string) (Segment, *response) {
 	if effect.Hash == "" {
 		return next, refuse(damagedScript())
 	}
-	if *slug != next.Effect || next.Script != nil { // the values of the effect behind a live script are not kept here
+	switch {
+	case *slug != next.Effect:
 		next.Params = effect.defaults()
+	case next.Script != nil:
+		next.Params = next.Selected
 	}
-	next.Effect, next.Script, next.Error = *slug, nil, ""
+	next.Effect, next.Script, next.Selected, next.Error = *slug, nil, nil, ""
 	return next, nil
 }
 

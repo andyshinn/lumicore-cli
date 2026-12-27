@@ -65,8 +65,8 @@ func putPreset(d *Device, r Request) response {
 	}
 	if preset.Segments == nil {
 		segment := d.Segment
-		if segment.Script != nil { // what is selected behind it. Its values are not kept here
-			segment.Params = d.findEffect(segment.Effect).defaults()
+		if segment.Script != nil {
+			segment.Params = segment.Selected
 		}
 		preset.Segments, _ = json.Marshal([]any{map[string]any{"effect": segment.Effect, "params": segment.Params}})
 	}

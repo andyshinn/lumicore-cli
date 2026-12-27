@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"reflect"
@@ -20,14 +21,18 @@ func TestContract(t *testing.T) {
 	if host == "" {
 		host = New(t).Host()
 	}
-	_, original := request(t, host, "GET", "/state", "", "")
+	status, original := request(t, host, "GET", "/state", "", "")
+	if status != http.StatusOK {
+		t.Fatalf("no state: %d %s", status, original)
+	}
 	t.Cleanup(func() {
 		if status, _ := request(t, host, "PATCH", "/state", "", original); status != http.StatusOK {
 			t.Errorf("the state was not put back: %s", original)
 		}
 	})
 
-	restoreLight(t, host)
+	// Instead of @ in a request: a name that nothing on the device has.
+	name := restoreLight(t, host)
 
 	tests := []struct {
 		method, path, auth, body string
@@ -67,17 +72,17 @@ func TestContract(t *testing.T) {
 
 		{"GET", "/effects", "", "", 200, "", nil},
 		{"GET", "/effects/fire", "", "", 200, "", nil},
-		{"GET", "/effects/nope", "", "", 404, "not_found", nil},
+		{"GET", "/effects/@", "", "", 404, "not_found", nil},
 		{"POST", "/effects", "", "", 405, "method_not_allowed", nil},
 		{"PATCH", "/effects/fire", "", `{"transition_ms":60001}`, 400, "out_of_range", "transition_ms"},
 		{"PATCH", "/effects/fire", "", `{"transition_ms":"1"}`, 400, "invalid_type", "transition_ms"},
 		{"PATCH", "/effects/fire", "", `{"ms":1}`, 400, "unknown_key", "ms"},
 		{"PATCH", "/effects/fire", "", `{}`, 200, "", nil},
-		{"PATCH", "/effects/nope", "", `{"transition_ms":1}`, 404, "not_found", nil},
+		{"PATCH", "/effects/@", "", `{"transition_ms":1}`, 404, "not_found", nil},
 
 		{"PATCH", "/segments/0", "", `{"effect":"fire","params":{"cooling":30},"transition_ms":0}`, 200, "", nil},
 		{"PATCH", "/segments/0", "", `{"params":{"cooling":3e1,"sparking":100.0}}`, 200, "", nil},
-		{"PATCH", "/segments/0", "", `{"effect":"nope"}`, 400, "unknown_effect", "effect"},
+		{"PATCH", "/segments/0", "", `{"effect":"@"}`, 400, "unknown_effect", "effect"},
 		{"PATCH", "/segments/0", "", `{"effect":1}`, 400, "invalid_type", "effect"},
 		{"PATCH", "/segments/0", "", `{"params":[]}`, 400, "invalid_type", "params"},
 		{"PATCH", "/segments/0", "", `{"params":{"cooling":1,"nope":1}}`, 400, "unknown_key", "params.nope"},
@@ -85,7 +90,7 @@ func TestContract(t *testing.T) {
 		{"PATCH", "/segments/0", "", `{"params":{"cooling":1.5}}`, 400, "invalid_type", "params.cooling"},
 		{"PATCH", "/segments/0", "", `{"params":{"cooling":null}}`, 400, "invalid_type", "params.cooling"},
 		{"PATCH", "/segments/0", "", `{"params":{"reverse":1}}`, 400, "invalid_type", "params.reverse"},
-		{"PATCH", "/segments/0", "", `{"params":{"palette":"nope"}}`, 400, "unknown_palette", "params.palette"},
+		{"PATCH", "/segments/0", "", `{"params":{"palette":"@"}}`, 400, "unknown_palette", "params.palette"},
 		{"PATCH", "/segments/0", "", `{"params":{"palette":1}}`, 400, "invalid_type", "params.palette"},
 		{"PATCH", "/segments/0", "", `{"param":{}}`, 400, "unknown_key", "param"},
 		{"PATCH", "/segments/0", "", strings.Repeat(" ", 2049), 413, "body_too_large", nil},
@@ -93,27 +98,27 @@ func TestContract(t *testing.T) {
 		{"PATCH", "/segments/1", "", `{}`, 404, "not_found", nil},
 
 		{"GET", "/palettes", "", "", 200, "", nil},
-		{"GET", "/palettes/nope", "", "", 404, "not_found", nil},
-		{"PUT", "/palettes/contract-test", "", testPalette, 201, "", nil},
-		{"PUT", "/palettes/contract-test", "", testPalette, 200, "", nil},
-		{"GET", "/palettes/contract-test", "", "", 200, "", nil},
+		{"GET", "/palettes/@", "", "", 404, "not_found", nil},
+		{"PUT", "/palettes/@", "", testPalette, 201, "", nil},
+		{"PUT", "/palettes/@", "", testPalette, 200, "", nil},
+		{"GET", "/palettes/@", "", "", 200, "", nil},
 		{"PUT", "/palettes/heat", "", testPalette, 409, "builtin", nil},
 		{"PUT", "/palettes/No", "", testPalette, 400, "invalid_slug", nil},
-		{"PUT", "/palettes/contract-test", "", `{"name":"x"}`, 400, "invalid_type", "stops"},
-		{"PUT", "/palettes/contract-test", "", `{"name":"","stops":[]}`, 400, "invalid_value", "name"},
-		{"PUT", "/palettes/contract-test", "", `{"name":"x","stops":[]}`, 400, "out_of_range", "stops"},
-		{"PUT", "/palettes/contract-test", "", `{"name":"x","stops":[1]}`, 400, "invalid_type", "stops[0]"},
-		{"PUT", "/palettes/contract-test", "", `{"name":"x","stops":[{"at":0}]}`, 400, "invalid_type", "stops[0].color"},
-		{"PUT", "/palettes/contract-test", "", `{"name":"x","stops":[{"at":1,"color":"#000000"},{"at":255,"color":"#000000"}]}`, 400, "out_of_range", "stops[0].at"},
-		{"PUT", "/palettes/contract-test", "", `{"name":"x","stops":[{"at":0,"color":"#000000"},{"at":9,"color":"#000000"}]}`, 400, "out_of_range", "stops[1].at"},
-		{"PUT", "/palettes/contract-test", "", `{"name":"x","stops":[],"slug":"x"}`, 400, "unknown_key", "slug"},
-		{"DELETE", "/palettes/heat", "", "", 409, "builtin", nil},
-		{"DELETE", "/palettes/contract-test", "", "", 204, "", nil},
-		{"DELETE", "/palettes/contract-test", "", "", 404, "not_found", nil},
+		{"PUT", "/palettes/@", "", `{"name":"x"}`, 400, "invalid_type", "stops"},
+		{"PUT", "/palettes/@", "", `{"name":"","stops":[]}`, 400, "invalid_value", "name"},
+		{"PUT", "/palettes/@", "", `{"name":"x","stops":[]}`, 400, "out_of_range", "stops"},
+		{"PUT", "/palettes/@", "", `{"name":"x","stops":[1]}`, 400, "invalid_type", "stops[0]"},
+		{"PUT", "/palettes/@", "", `{"name":"x","stops":[{"at":0}]}`, 400, "invalid_type", "stops[0].color"},
+		{"PUT", "/palettes/@", "", `{"name":"x","stops":[{"at":1,"color":"#000000"},{"at":255,"color":"#000000"}]}`, 400, "out_of_range", "stops[0].at"},
+		{"PUT", "/palettes/@", "", `{"name":"x","stops":[{"at":0,"color":"#000000"},{"at":9,"color":"#000000"}]}`, 400, "out_of_range", "stops[1].at"},
+		{"PUT", "/palettes/@", "", `{"name":"x","stops":[],"slug":"x"}`, 400, "unknown_key", "slug"},
+		// Not DELETE /palettes/heat: it deletes a file of the user that a new built-in palette hides.
+		{"DELETE", "/palettes/@", "", "", 204, "", nil},
+		{"DELETE", "/palettes/@", "", "", 404, "not_found", nil},
 
 		{"GET", "/relays", "", "", 200, "", nil},
-		{"GET", "/relays/9", "", "", 404, "not_found", nil},
-		{"PATCH", "/relays/9", "", `{"on":true}`, 404, "not_found", nil},
+		{"GET", "/relays/99", "", "", 404, "not_found", nil},
+		{"PATCH", "/relays/99", "", `{"on":true}`, 404, "not_found", nil},
 
 		{"GET", "/presets", "", "", 200, "", nil},
 		{"PUT", testPreset, "", "", 201, "", nil},
@@ -132,7 +137,7 @@ func TestContract(t *testing.T) {
 		{"POST", testPreset + "/apply", "", `{"transition_ms":0}`, 200, "", nil},
 		{"POST", testPreset + "/apply", "", "", 200, "", nil},
 		{"POST", testPreset + "/apply", "", `{"x":0}`, 400, "unknown_key", "x"},
-		{"PUT", testPreset, "", `{"segments":[{"effect":"nope","params":{}}]}`, 200, "", nil},
+		{"PUT", testPreset, "", `{"segments":[{"effect":"@","params":{}}]}`, 200, "", nil},
 		{"POST", testPreset + "/apply", "", "", 409, "unknown_effect", "segments[0].effect"},
 		{"DELETE", testPreset, "", "", 204, "", nil},
 		{"DELETE", testPreset, "", "", 404, "not_found", nil},
@@ -141,6 +146,7 @@ func TestContract(t *testing.T) {
 	presets, _ := request(t, host, "GET", "/presets", "", "")
 	for _, test := range tests {
 		t.Run(test.method+" "+test.path+" "+strings.TrimSpace(test.body), func(t *testing.T) {
+			test.path, test.body = strings.ReplaceAll(test.path, "@", name), strings.ReplaceAll(test.body, "@", name)
 			if presets == http.StatusNotFound && strings.HasPrefix(test.path, "/presets") {
 				t.Skip("the firmware of this device has no presets")
 			}
@@ -204,22 +210,34 @@ func TestContract(t *testing.T) {
 
 const (
 	testPalette = `{"name":"Test","stops":[{"at":0,"color":"#000000"},{"at":255,"color":"#FF8000"}]}`
-	testPreset  = "/presets/contract%2Ftest%20%C3%A4"
+	testPreset  = "/presets/@%2F%20%C3%A4"
 )
 
-// restoreLight puts the segment back at the end, and deletes what the test may have stored.
-func restoreLight(t *testing.T, host string) {
+// restoreLight puts the segment back at the end. It returns a name that nobody uses, and deletes the
+// palette and the preset with it.
+func restoreLight(t *testing.T, host string) string {
 	t.Helper()
-	_, text := request(t, host, "GET", "/segments/0", "", "")
+	status, text := request(t, host, "GET", "/segments/0", "", "")
 	var segment struct {
 		Effect *string         `json:"effect"`
 		Params json.RawMessage `json:"params"`
 	}
-	if err := json.Unmarshal([]byte(text), &segment); err != nil || segment.Effect == nil {
+	if err := json.Unmarshal([]byte(text), &segment); err != nil || status != http.StatusOK || segment.Effect == nil {
 		t.Fatalf("segment 0 cannot be put back later: %s", text)
 	}
+	name := fmt.Sprintf("contract-test-%08x", rand.Uint32())
+	for _, path := range []string{"/effects", "/palettes", "/presets"} {
+		status, list := request(t, host, "GET", path, "", "")
+		if status == http.StatusNotFound && path == "/presets" {
+			continue // older firmware
+		}
+		if status != http.StatusOK || strings.Contains(list, name) {
+			t.Fatalf("%s cannot be used on this device: %d %s", name, status, list)
+		}
+	}
 	t.Cleanup(func() {
-		for _, path := range []string{"/palettes/contract-test", testPreset} {
+		for _, path := range []string{"/palettes/@", testPreset} {
+			path = strings.ReplaceAll(path, "@", name)
 			if status, body := request(t, host, "DELETE", path, "", ""); status != http.StatusNoContent && status != http.StatusNotFound {
 				t.Errorf("%s was not deleted: %s", path, body)
 			}
@@ -229,6 +247,7 @@ func restoreLight(t *testing.T, host string) {
 			t.Errorf("the segment was not put back: %s: %s", back, body)
 		}
 	})
+	return name
 }
 
 // shape replaces the values of an object by their types.
@@ -252,6 +271,9 @@ func shape(t *testing.T, object string) any {
 	return walk(value)
 }
 
+// direct uses no proxy, like the program.
+var direct = &http.Client{Transport: &http.Transport{Proxy: nil}}
+
 func request(t *testing.T, host, method, path, auth, body string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(method, "http://"+host+"/api/v1"+path, bytes.NewReader([]byte(body)))
@@ -261,7 +283,7 @@ func request(t *testing.T, host, method, path, auth, body string) (int, string) 
 	if auth != "" {
 		req.Header.Set("Authorization", auth)
 	}
-	answer, err := http.DefaultClient.Do(req)
+	answer, err := direct.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -21,13 +21,16 @@ failed=0
 state=    # to put back
 segment=  # the same
 timing=   # the same, for the effect "fire"
+light=    # palette and start of the presets to delete. Only set once it is known that nobody has it
 
 # shellcheck disable=SC2329  # the trap calls it
 restore() {
-    if [[ -n $segment ]]; then
-        for name in palettes/cli-test presets/cli%2Ftest presets/cli%2Ftest%20%C3%A4; do
+    if [[ -n $light ]]; then
+        for name in "palettes/$light" "presets/$light%2F" "presets/$light%2F%20%C3%A4"; do
             curl -s -m 15 --retry 3 -o /dev/null -X DELETE "http://$host/api/v1/$name"
         done
+    fi
+    if [[ -n $segment ]]; then
         if ! curl -sf -m 15 --retry 3 -o /dev/null -X PATCH --data-binary "$timing" "http://$host/api/v1/effects/fire" ||
             ! curl -sf -m 15 --retry 3 -o /dev/null -X PATCH --data-binary "$segment" "http://$host/api/v1/segments/0"; then
             echo "FAIL  the effect was not put back: $timing $segment" >&2
@@ -94,6 +97,9 @@ check 2 '.error.code == "usage"' state set
 
 # --- light (C1)
 
+# names_of <palettes or presets>: what is stored, as a list. Fails if that is not known.
+names_of() { curl -sf -m 15 "http://$host/api/v1/$1" | jq -ce ".$1 | map(.slug // .name)"; }
+
 original=$(curl -sf -m 15 "http://$host/api/v1/segments/0")
 timing=$(curl -sf -m 15 "http://$host/api/v1/effects/fire" | jq -ce '{transition_ms: .saved_transition_ms}')
 segment=$(jq -ce 'select(.effect != null) | {effect, params}' <<<"$original")
@@ -102,6 +108,21 @@ if [[ -z $timing || -z $segment ]]; then
     echo "segment 0 cannot be put back later: $original" >&2
     exit 1
 fi
+presets='[]'
+has_presets=1
+if [[ $(curl -s -m 15 -o /dev/null -w '%{http_code}' "http://$host/api/v1/presets") == 404 ]]; then
+    has_presets=
+elif ! presets=$(names_of presets); then
+    echo "cannot read the presets" >&2
+    exit 1
+fi
+if ! palettes=$(names_of palettes); then
+    echo "cannot read the palettes" >&2
+    exit 1
+fi
+name=cli-test-$RANDOM
+while [[ $palettes$presets == *"$name"* ]]; do name=cli-test-$RANDOM; done
+light=$name
 check 0 ". == $original" segment get 0
 check 5 '.error.code == "not_found"' segment get 1
 
@@ -121,31 +142,31 @@ check 5 '.error | .code == "out_of_range" and .key == "params.count"' segment se
 check 5 '.error.code == "unknown_effect"' segment set 0 --effect nope
 check 0 '.params | .count == 2 and .bounce' segment get 0  # the refused ones changed nothing
 
-if [[ $(curl -s -m 15 -o /dev/null -w '%{http_code}' "http://$host/api/v1/presets") == 404 ]]; then
+if [[ -z $has_presets ]]; then
     echo "skip  presets: the firmware has none"
 else
-    check 0 '.transition_ms == 200 and .segments[0].effect == "comets"' preset save cli/test --transition-ms 200 --yes
+    check 0 '.transition_ms == 200 and .segments[0].effect == "comets"' preset save "$light/" --transition-ms 200 --yes
     check 0 '.effect == "fire"' segment set 0 --effect fire --transition-ms 0
-    check 0 '.segments[0] | .effect == "comets" and .params.count == 2 and .params.bounce' preset apply cli/test --transition-ms 0
-    check 2 '.error.code == "confirmation_needed"' preset save cli/test
-    check 0 '.name == "cli/test \u00e4" and .transition_ms == 200' preset rename cli/test $'cli/test a\xcc\x88'
-    check 0 '.presets | map(.name) | index("cli/test \u00e4") != null and index("cli/test") == null' preset list
-    check 5 '.error.code == "not_found"' preset apply cli/test
-    check 0 '.deleted == "cli/test \u00e4"' preset delete $'cli/test a\xcc\x88' --yes
+    check 0 '.segments[0] | .effect == "comets" and .params.count == 2 and .params.bounce' preset apply "$light/" --transition-ms 0
+    check 2 '.error.code == "confirmation_needed"' preset save "$light/"
+    check 0 '.name == "'"$light"'/ \u00e4" and .transition_ms == 200' preset rename "$light/" "$light/ "$'a\xcc\x88'
+    check 0 '.presets | map(.name) | index("'"$light"'/ \u00e4") != null and index("'"$light"'/") == null' preset list
+    check 5 '.error.code == "not_found"' preset apply "$light/"
+    check 0 '.deleted == "'"$light"'/ \u00e4"' preset delete "$light/ "$'a\xcc\x88' --yes
 fi
 check 0 '.params | .count == 3 and (.bounce | not) and .palette == "neon"' segment set 0 --reset
 
 check 0 '.palettes | map(.slug) | contains(["heat"])' palette list
 check 0 '.stops | length == 4' palette show heat
-check 0 '.file' palette pull heat --output "$tmp/cli-test.json"
-check 0 '.slug == "cli-test" and (.builtin | not) and .name == "Heat"' palette push "$tmp/cli-test.json"
-check 0 '.params.palette == "cli-test"' segment set 0 -p palette=cli-test
-check 5 '.error.code == "builtin"' palette push "$tmp/cli-test.json" --slug heat
-check 0 '.deleted == "cli-test"' palette delete cli-test --yes
+check 0 '.file' palette pull heat --output "$tmp/$light.json"
+check 0 '.slug == "'"$light"'" and (.builtin | not) and .name == "Heat"' palette push "$tmp/$light.json"
+check 0 '.params.palette == "'"$light"'"' segment set 0 -p palette="$light"
+check 5 '.error.code == "builtin"' palette push "$tmp/$light.json" --slug heat
+check 0 '.deleted == "'"$light"'"' palette delete "$light" --yes
 check 0 '.params.palette == "neon"' segment get 0
 
 check 0 '.relays | type == "array"' relay list
-check 5 '.error.code == "not_found"' relay set 9 on
+check 5 '.error.code == "not_found"' relay set 99 on
 follows=$(jq '.relays | map(.mode) | index("light") // empty' < <("$lumicore" relay list --json))
 if [[ -n $follows ]]; then
     check 5 '.error.code == "follows_light"' relay set "$follows" on
