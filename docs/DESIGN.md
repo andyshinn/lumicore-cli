@@ -253,6 +253,7 @@ Tried on 2026-12-26 and 27 on a classic ESP32 (Dig2Go, CH340, macOS):
 | Write bootloader, partition table, OTA data and the 1.46 MB app image | Correct; Espressif's esptool 5.7.0 confirmed the app independently |
 | Time for all parts | 71 s, against 28 s for the app alone with esptool at 460800 baud |
 | Ctrl-C after 18 s of writing, then flashing again | Works. The board also started in between, because the same release was on it before |
+| Erase the whole chip, then `usb setup` with flash, Wi-Fi, token and profile | Works, 88 s in all. The device has a new token |
 | Read flash | **Not usable.** Two reads of the same data differed and gave no error. The library ignores the checksum that the chip sends. esptool failed on the same read, but reported it |
 | Cross-compile without cgo | macOS, Linux (amd64, arm64, arm) and Windows build. Only macOS was run |
 
