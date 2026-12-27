@@ -14,8 +14,8 @@ import (
 
 // SegmentCmd is the noun "segment".
 type SegmentCmd struct {
-	Get SegmentGetCmd `cmd:"" help:"Show the effect of a segment and its parameters."`
-	Set SegmentSetCmd `cmd:"" help:"Choose an effect and set parameters, in one step."`
+	Get SegmentGetCmd `cmd:"" aliases:"g" help:"Show the effect of a segment and its parameters."`
+	Set SegmentSetCmd `cmd:"" aliases:"s" help:"Choose an effect and set parameters, in one step."`
 }
 
 // SegmentGetCmd is "segment get".

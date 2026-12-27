@@ -7,8 +7,8 @@ import (
 
 // StateCmd is the noun "state".
 type StateCmd struct {
-	Get StateGetCmd `cmd:"" help:"Show power, brightness, frame rate and transitions."`
-	Set StateSetCmd `cmd:"" help:"Change what is given, in one step."`
+	Get StateGetCmd `cmd:"" aliases:"g" help:"Show power, brightness, frame rate and transitions."`
+	Set StateSetCmd `cmd:"" aliases:"s" help:"Change what is given, in one step."`
 }
 
 // StateGetCmd is "state get".

@@ -73,6 +73,9 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 - The help of the program has only the first words of the commands, and that of a noun has its verbs.
 - `lumicore` and a noun without a verb, such as `lumicore usb`, show their help on stdout with exit code 0. A wrong verb or option is still exit code 2,
   and the hint names the help of the command that was given. Help is always text, also with `--json`.
+- Aliases are fixed and short: `lumicore d i` is `device info`. None is the start of another name or alias beside it, which a test checks. `list` is
+  always `ls` and `delete` always `del`. Commands without a good one have none: `push`, `pull`, `dev`, `log`, `completion`, `help`. The list of commands in the help
+  shows them, errors and completion write the full names. They are an interface: scripts may use them, so a new command must not take one over.
 - A command that is not built yet is not in the help. Calling it is exit code 2 with the code `not_built`.
 - An option with an empty value, such as `--host "$UNSET"`, is an error. Otherwise the default device would be used instead.
   An empty env variable counts as not set.

@@ -11,10 +11,10 @@ import (
 
 // ProfileCmd is the noun "profile".
 type ProfileCmd struct {
-	List   ProfileListCmd   `cmd:"" help:"List the profiles."`
-	Add    ProfileAddCmd    `cmd:"" help:"Add the device at --host, or replace a profile."`
-	Use    ProfileUseCmd    `cmd:"" help:"Make a profile the default."`
-	Delete ProfileDeleteCmd `cmd:"" help:"Delete a profile. The device is not changed."`
+	List   ProfileListCmd   `cmd:"" aliases:"ls" help:"List the profiles."`
+	Add    ProfileAddCmd    `cmd:"" aliases:"a" help:"Add the device at --host, or replace a profile."`
+	Use    ProfileUseCmd    `cmd:"" aliases:"u" help:"Make a profile the default."`
+	Delete ProfileDeleteCmd `cmd:"" aliases:"del" help:"Delete a profile. The device is not changed."`
 }
 
 type profileResult struct {

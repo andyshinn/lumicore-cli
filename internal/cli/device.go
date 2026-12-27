@@ -8,13 +8,13 @@ import (
 
 // DeviceCmd is the noun "device". Each verb has its own file, except info.
 type DeviceCmd struct {
-	Info DeviceInfoCmd `cmd:"" help:"Show what the device is and how it is doing."`
+	Info DeviceInfoCmd `cmd:"" aliases:"i" help:"Show what the device is and how it is doing."`
 
-	Discover DeviceDiscoverCmd `cmd:"" help:"List the devices on the network."`
+	Discover DeviceDiscoverCmd `cmd:"" aliases:"d" help:"List the devices on the network."`
 
-	Restart DeviceRestartCmd `cmd:"" help:"Restart the device."`
+	Restart DeviceRestartCmd `cmd:"" aliases:"r" help:"Restart the device."`
 
-	Update DeviceUpdateCmd `cmd:"" help:"Install firmware over Wi-Fi."`
+	Update DeviceUpdateCmd `cmd:"" aliases:"u" help:"Install firmware over Wi-Fi."`
 }
 
 // DeviceInfoCmd is "device info".

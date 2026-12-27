@@ -13,11 +13,11 @@ import (
 
 // PresetCmd is the noun "preset".
 type PresetCmd struct {
-	List   PresetListCmd   `cmd:"" help:"List the presets."`
-	Save   PresetSaveCmd   `cmd:"" help:"Save the effect that is selected now, with its parameters."`
-	Apply  PresetApplyCmd  `cmd:"" help:"Show a preset."`
-	Rename PresetRenameCmd `cmd:"" help:"Rename a preset."`
-	Delete PresetDeleteCmd `cmd:"" help:"Delete a preset. The light does not change."`
+	List   PresetListCmd   `cmd:"" aliases:"ls" help:"List the presets."`
+	Save   PresetSaveCmd   `cmd:"" aliases:"s" help:"Save the effect that is selected now, with its parameters."`
+	Apply  PresetApplyCmd  `cmd:"" aliases:"a" help:"Show a preset."`
+	Rename PresetRenameCmd `cmd:"" aliases:"r" help:"Rename a preset."`
+	Delete PresetDeleteCmd `cmd:"" aliases:"del" help:"Delete a preset. The light does not change."`
 }
 
 const presetHint = "See: lumicore preset list"

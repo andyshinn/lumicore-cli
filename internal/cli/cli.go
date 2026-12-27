@@ -25,20 +25,21 @@ type Globals struct {
 
 // The nouns. Each has its own file, where its verbs are added. Do not hide them here: hideStubs does
 // that for those that are not built yet.
+// An alias must not be the start of another name beside it, and once released it stays.
 type grammar struct {
 	Globals
 
-	State      StateCmd      `cmd:"" help:"Power, brightness, frame rate and transitions."`
-	Segment    SegmentCmd    `cmd:"" help:"The effect of a segment and its parameters."`
-	Effect     EffectCmd     `cmd:"" help:"Effects on the device, and developing them."`
-	Palette    PaletteCmd    `cmd:"" help:"Color palettes."`
-	Preset     PresetCmd     `cmd:"" help:"Saved looks."`
-	Relay      RelayCmd      `cmd:"" help:"Relays."`
-	Config     ConfigCmd     `cmd:"" help:"The config of the device."`
-	Device     DeviceCmd     `cmd:"" help:"The device itself."`
-	USB        USBCmd        `cmd:"" name:"usb" help:"Flash and set up a device over USB."`
-	Profile_   ProfileCmd    `cmd:"" name:"profile" help:"Devices that this program knows."` //nolint:revive,staticcheck // Globals has Profile
-	Version    VersionCmd    `cmd:"" help:"Version of this program, and of the device if one is chosen."`
+	State      StateCmd      `cmd:"" aliases:"st" help:"Power, brightness, frame rate and transitions."`
+	Segment    SegmentCmd    `cmd:"" aliases:"se" help:"The effect of a segment and its parameters."`
+	Effect     EffectCmd     `cmd:"" aliases:"e" help:"Effects on the device, and developing them."`
+	Palette    PaletteCmd    `cmd:"" aliases:"pa" help:"Color palettes."`
+	Preset     PresetCmd     `cmd:"" aliases:"pre" help:"Saved looks."`
+	Relay      RelayCmd      `cmd:"" aliases:"r" help:"Relays."`
+	Config     ConfigCmd     `cmd:"" aliases:"conf" help:"The config of the device."`
+	Device     DeviceCmd     `cmd:"" aliases:"d" help:"The device itself."`
+	USB        USBCmd        `cmd:"" name:"usb" aliases:"u" help:"Flash and set up a device over USB."`
+	Profile_   ProfileCmd    `cmd:"" name:"profile" aliases:"pro" help:"Devices that this program knows."` //nolint:revive,staticcheck // Globals has Profile
+	Version    VersionCmd    `cmd:"" aliases:"v" help:"Version of this program, and of the device if one is chosen."`
 	Completion CompletionCmd `cmd:"" help:"Completion for a shell."`
 	Help       HelpCmd       `cmd:"" help:"Help for a command."`
 }
@@ -63,6 +64,7 @@ func run(ctx context.Context, args []string, env Env, out *output.Output) error 
 		kong.Description("Control and set up Lumicore LED controllers."),
 		kong.Writers(env.Streams.Out, env.Streams.Err),
 		kong.ConfigureHelp(kong.HelpOptions{Compact: true, NoExpandSubcommands: true, WrapUpperBound: 100}),
+		kong.Help(printHelp),
 		kong.Exit(func(int) { helped = true }), // --help, the only one who calls it. Parsing goes on.
 		kong.PostBuild(hideStubs),
 	)

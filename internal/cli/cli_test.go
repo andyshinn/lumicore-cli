@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,7 +27,7 @@ func commands(t *testing.T) (built, stubs []string) {
 		t.Fatal(err)
 	}
 	for _, leaf := range parser.Model.Leaves(false) {
-		name := strings.TrimPrefix(leaf.Path(), "lumicore ")
+		name := strings.TrimPrefix(commandPath(leaf), "lumicore ")
 		if leaf.Help == notBuilt {
 			stubs = append(stubs, name)
 		} else {
@@ -95,6 +96,55 @@ func TestHelpWithoutVerb(t *testing.T) {
 	}
 }
 
+// An alias is short for one command only: nothing beside it has that name, that alias, or starts with it.
+func TestAliases(t *testing.T) {
+	parser, err := kong.New(&grammar{}, kong.Name("lumicore"), kong.PostBuild(hideStubs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	var check func(node *kong.Node, words []string)
+	check = func(node *kong.Node, words []string) {
+		for _, child := range node.Children {
+			short := child.Name
+			for _, alias := range child.Aliases {
+				found++
+				short = alias
+				for _, other := range node.Children {
+					if other == child {
+						continue
+					}
+					for _, name := range append([]string{other.Name}, other.Aliases...) {
+						if strings.HasPrefix(name, alias) {
+							t.Errorf("%s of %s can also be %s", alias, commandPath(child), commandPath(other))
+						}
+					}
+				}
+			}
+			words := append(slices.Clone(words), short)
+			long := strings.Fields(commandPath(child))[1:]
+			want := newSession(t).must(append(long, "--help")...).out
+			if got := newSession(t).must(append(slices.Clone(words), "--help")...).out; got != want {
+				t.Errorf("%q: got %s, want %s", words, got, want)
+			}
+			if got := newSession(t).must(append([]string{"help"}, words...)...).out; got != want {
+				t.Errorf("help %q: got %s, want %s", words, got, want)
+			}
+			check(child, words)
+		}
+	}
+	check(parser.Model.Node, nil)
+	if found < 30 {
+		t.Errorf("only %d aliases", found)
+	}
+
+	d := apitest.New(t)
+	if long, short := on(t, d).must("device", "info"), on(t, d).must("d", "i"); short.out != long.out {
+		t.Errorf("got %s, want %s", short.out, long.out)
+	}
+	newSession(t).fails(output.ExitUsage, "usage", "s")
+}
+
 // The help of the program has no verbs, so an error in one must not lead there.
 func TestUsageErrorsPointToHelp(t *testing.T) {
 	for hint, args := range map[string][]string{
@@ -102,6 +152,7 @@ func TestUsageErrorsPointToHelp(t *testing.T) {
 		"lumicore state --help":     {"state", "nope"},
 		"lumicore state set --help": {"state", "set", "--nope"},
 		"lumicore usb --help":       {"help", "usb", "nope"},
+		"lumicore device --help":    {"d", "nope"},
 	} {
 		if r := newSession(t).run(args...); r.exit != output.ExitUsage || !strings.Contains(r.err, "See: "+hint+"\n") {
 			t.Errorf("%q: got %s", args, r.err)

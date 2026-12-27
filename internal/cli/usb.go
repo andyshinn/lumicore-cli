@@ -14,12 +14,12 @@ import (
 
 // USBCmd is the noun "usb". Its commands are for the board on a port, and never for the device of a profile.
 type USBCmd struct {
-	List  USBListCmd  `cmd:"" help:"List the serial ports."`
-	Flash USBFlashCmd `cmd:"" help:"Install the firmware."`
-	Wifi  USBWifiCmd  `cmd:"" help:"Connect the device to a Wi-Fi network."`
-	Token USBTokenCmd `cmd:"" help:"Show the token of the device."`
+	List  USBListCmd  `cmd:"" aliases:"ls" help:"List the serial ports."`
+	Flash USBFlashCmd `cmd:"" aliases:"f" help:"Install the firmware."`
+	Wifi  USBWifiCmd  `cmd:"" aliases:"w" help:"Connect the device to a Wi-Fi network."`
+	Token USBTokenCmd `cmd:"" aliases:"t" help:"Show the token of the device."`
 	Log   USBLogCmd   `cmd:"" help:"Show the log of the device until Ctrl-C."`
-	Setup USBSetupCmd `cmd:"" help:"Do everything for a new device: firmware, Wi-Fi and a profile."`
+	Setup USBSetupCmd `cmd:"" aliases:"s" help:"Do everything for a new device: firmware, Wi-Fi and a profile."`
 }
 
 // USB is how the commands reach a board. Tests have their own.

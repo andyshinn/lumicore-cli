@@ -48,6 +48,9 @@ func TestComplete(t *testing.T) {
 		"help completion ":                "",
 		"help usb setup --sk":             "",
 		"help --js":                       "--json",
+		"d ":                              "info discover restart update",
+		"st s --p":                        "--profile --power",
+		"help u s":                        "setup",
 		"hel":                             "help",
 		"nope ":                           "state segment effect palette preset relay config device profile version completion",
 	} {

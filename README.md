@@ -94,6 +94,8 @@ lumicore device update
 `lumicore` lists the commands, `lumicore state` what one of them can do, and `lumicore state set --help` explains that.
 `lumicore help state set` does the same.
 
+Most commands have a short form, which the help shows in parentheses: `lumicore d i` is `lumicore device info`.
+
 ## Write effects
 
 ```bash

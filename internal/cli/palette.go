@@ -17,11 +17,11 @@ import (
 
 // PaletteCmd is the noun "palette".
 type PaletteCmd struct {
-	List   PaletteListCmd   `cmd:"" help:"List the palettes."`
-	Show   PaletteShowCmd   `cmd:"" help:"Show the colors of a palette."`
+	List   PaletteListCmd   `cmd:"" aliases:"ls" help:"List the palettes."`
+	Show   PaletteShowCmd   `cmd:"" aliases:"s" help:"Show the colors of a palette."`
 	Push   PalettePushCmd   `cmd:"" help:"Store a palette on the device."`
 	Pull   PalettePullCmd   `cmd:"" help:"Download a palette as the JSON that push takes."`
-	Delete PaletteDeleteCmd `cmd:"" help:"Delete a palette from the device."`
+	Delete PaletteDeleteCmd `cmd:"" aliases:"del" help:"Delete a palette from the device."`
 }
 
 const paletteHint = "See: lumicore palette list"

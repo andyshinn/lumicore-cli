@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/alecthomas/kong"
@@ -20,7 +21,7 @@ func (c *HelpCmd) Run(parsed *kong.Context) error {
 	for _, word := range c.Command {
 		child := findCommand(node, word)
 		if child == nil {
-			e := output.Usage("%s has no command %q", node.FullPath(), word)
+			e := output.Usage("%s has no command %q", commandPath(node), word)
 			e.Hint = seeHelp(node)
 			return e
 		}
@@ -56,15 +57,38 @@ func selectedNode(parsed *kong.Context) *kong.Node {
 }
 
 func seeHelp(node *kong.Node) string {
-	return "See: " + strings.TrimSpace(node.FullPath()) + " --help"
+	return "See: " + commandPath(node) + " --help"
 }
 
 // findCommand finds stubs too, unlike findChild.
 func findCommand(node *kong.Node, name string) *kong.Node {
 	for _, child := range node.Children {
-		if child.Name == name {
+		if isNamed(child, name) {
 			return child
 		}
 	}
 	return nil
+}
+
+func isNamed(node *kong.Node, name string) bool {
+	return node.Name == name || slices.Contains(node.Aliases, name)
+}
+
+// commandPath is Kong's FullPath without the aliases, so that it can be typed.
+func commandPath(node *kong.Node) string {
+	names := []string{node.Name}
+	for node = node.Parent; node != nil; node = node.Parent {
+		names = append(names, node.Name)
+	}
+	slices.Reverse(names)
+	return strings.Join(names, " ")
+}
+
+// printHelp shows aliases only in the list of commands, and there only for the last word. Kong would also
+// write "lumicore device (d) info (i)". The arguments are parsed already, so they are not needed any more.
+func printHelp(options kong.HelpOptions, parsed *kong.Context) error {
+	for node := selectedNode(parsed); node != nil; node = node.Parent {
+		node.Aliases = nil
+	}
+	return kong.DefaultHelpPrinter(options, parsed)
 }

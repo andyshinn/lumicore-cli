@@ -15,10 +15,10 @@ const maxConfigFile = 64 << 10 // the device takes 4 KB
 
 // ConfigCmd is the noun "config". It is the config of the device: the CLI's own settings are only profiles.
 type ConfigCmd struct {
-	Get   ConfigGetCmd   `cmd:"" help:"Show the config or one field of it."`
-	Set   ConfigSetCmd   `cmd:"" help:"Change fields of the config."`
-	Edit  ConfigEditCmd  `cmd:"" help:"Change the config in an editor."`
-	Apply ConfigApplyCmd `cmd:"" help:"Replace the config by a file."`
+	Get   ConfigGetCmd   `cmd:"" aliases:"g" help:"Show the config or one field of it."`
+	Set   ConfigSetCmd   `cmd:"" aliases:"s" help:"Change fields of the config."`
+	Edit  ConfigEditCmd  `cmd:"" aliases:"e" help:"Change the config in an editor."`
+	Apply ConfigApplyCmd `cmd:"" aliases:"a" help:"Replace the config by a file."`
 }
 
 // deviceConfig is a config that was read, to change it and save it. The ETag makes sure that nobody else

@@ -150,7 +150,7 @@ func propose(found []string, word, help, current string) []string {
 
 func findChild(node *kong.Node, name string) *kong.Node {
 	for _, child := range node.Children {
-		if child.Name == name && !child.Hidden {
+		if isNamed(child, name) && !child.Hidden {
 			return child
 		}
 	}

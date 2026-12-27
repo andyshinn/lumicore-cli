@@ -21,7 +21,7 @@ func checkBuilt(selected *kong.Node) error {
 	if selected.Help != notBuilt {
 		return nil
 	}
-	e := output.Usage("%s is not built yet in this version", selected.FullPath())
+	e := output.Usage("%s is not built yet in this version", commandPath(selected))
 	e.Code = "not_built"
 	return e
 }

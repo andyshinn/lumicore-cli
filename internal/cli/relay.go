@@ -9,8 +9,8 @@ import (
 
 // RelayCmd is the noun "relay".
 type RelayCmd struct {
-	List RelayListCmd `cmd:"" help:"List the relays."`
-	Set  RelaySetCmd  `cmd:"" help:"Switch a relay that does not follow the light."`
+	List RelayListCmd `cmd:"" aliases:"ls" help:"List the relays."`
+	Set  RelaySetCmd  `cmd:"" aliases:"s" help:"Switch a relay that does not follow the light."`
 }
 
 // RelayListCmd is "relay list".
