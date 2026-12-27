@@ -1,0 +1,9 @@
+$ lumicore segment set 0 -p colling=3
+--- stderr
+error: params.colling: unknown parameter. fire has: cooling, sparking, palette, reverse
+See: lumicore effect show fire
+--- exit code 2
+$ lumicore segment set 0 -p colling=3 --json
+--- stderr
+{"error":{"code":"unknown_key","message":"unknown parameter. fire has: cooling, sparking, palette, reverse","key":"params.colling"}}
+--- exit code 2

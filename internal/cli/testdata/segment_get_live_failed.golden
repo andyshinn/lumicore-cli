@@ -1,0 +1,12 @@
+$ lumicore segment get 0
+Effect       fire
+Live script  live:3: no
+$ lumicore segment get 0 --json
+{
+  "effect": "fire",
+  "params": {},
+  "error": null,
+  "live": false,
+  "hash": "00",
+  "live_error": "live:3: no"
+}

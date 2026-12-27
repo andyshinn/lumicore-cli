@@ -1,0 +1,19 @@
+$ lumicore preset save Movie night --transition-ms 300 --yes
+Saved Movie night: comets
+$ lumicore preset save Movie night --transition-ms 300 --yes --json
+{
+  "name": "Movie night",
+  "transition_ms": 300,
+  "segments": [
+    {
+      "effect": "comets",
+      "params": {
+        "count": 5,
+        "size": 2,
+        "bounce": false,
+        "reverse": false,
+        "palette": "neon"
+      }
+    }
+  ]
+}

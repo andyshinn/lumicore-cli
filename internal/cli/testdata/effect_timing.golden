@@ -1,0 +1,7 @@
+$ lumicore effect timing fire 1500
+fire changes in 1500 ms
+$ lumicore effect timing fire 1500 --json
+{
+  "slug": "fire",
+  "saved_transition_ms": 1500
+}

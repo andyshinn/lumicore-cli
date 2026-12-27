@@ -1,0 +1,33 @@
+$ lumicore segment get 0
+Effect  a live script
+
+Parameter  Value
+speed      0.5
+hold       100
+shape      wave
+color      #ff8000
+center     0,0.5
+ease       0,0,255,255
+$ lumicore segment get 0 --json
+{
+  "effect": null,
+  "params": {
+    "speed": 0.5,
+    "hold": 100,
+    "shape": "wave",
+    "color": "#ff8000",
+    "center": [
+      0,
+      0.5
+    ],
+    "ease": [
+      0,
+      0,
+      255,
+      255
+    ]
+  },
+  "error": null,
+  "live": true,
+  "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}

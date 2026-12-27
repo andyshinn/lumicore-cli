@@ -1,0 +1,9 @@
+$ lumicore preset apply x
+--- stderr
+error: the firmware of the device does not have this function
+See its version with: lumicore device info
+--- exit code 5
+$ lumicore preset apply x --json
+--- stderr
+{"error":{"code":"not_found","message":"the firmware of the device does not have this function"}}
+--- exit code 5

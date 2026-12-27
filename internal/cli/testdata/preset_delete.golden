@@ -1,0 +1,6 @@
+$ lumicore preset delete a/b --yes
+Deleted the preset a/b
+$ lumicore preset delete a/b --yes --json
+--- stderr
+{"error":{"code":"not_found","message":"there is no preset a/b"}}
+--- exit code 5

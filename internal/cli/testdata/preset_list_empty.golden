@@ -1,0 +1,6 @@
+$ lumicore preset list
+There are no presets. Save what is selected now with: lumicore preset save <name>
+$ lumicore preset list --json
+{
+  "presets": []
+}

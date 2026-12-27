@@ -1,0 +1,162 @@
+$ lumicore effect show kinds
+Effect           kinds, user
+Name             All kinds
+Version          1
+Transition       400 ms
+Your transition  2000 ms
+
+Parameter  Type      Values          Default      Description
+speed      float     -2.5 to 10 m/s  0.5          Speed, 0: Off
+hold       duration  0 to 5000 ms    100          Hold
+shape      enum      wave, 2         wave         Shape
+color      color                     #ff8000      Color, if shape is not 2
+center     vec2      -1 to 1         0,0.5        Center
+ease       curve     0 to 255        0,0,255,255  Ease
+flash      trigger   true                         Flash
+$ lumicore effect show kinds --json
+{
+  "slug": "kinds",
+  "builtin": false,
+  "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "name": "All kinds",
+  "version": 1,
+  "transition_ms": 400,
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "speed": {
+        "title": "Speed",
+        "type": "number",
+        "minimum": -2.5,
+        "maximum": 10,
+        "default": 0.5,
+        "x-lumicore": {
+          "type": "float",
+          "unit": "m/s",
+          "ui": [
+            0,
+            5
+          ],
+          "scale": "linear",
+          "decimals": 2,
+          "sentinels": [
+            {
+              "value": 0,
+              "label": "Off"
+            }
+          ],
+          "aliases": [
+            "pace"
+          ],
+          "transition": "glide"
+        }
+      },
+      "hold": {
+        "title": "Hold",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 5000,
+        "default": 100,
+        "x-lumicore": {
+          "type": "duration",
+          "unit": "ms",
+          "ui": [
+            0,
+            5000
+          ],
+          "scale": "linear",
+          "decimals": 0,
+          "transition": "glide"
+        }
+      },
+      "shape": {
+        "title": "Shape",
+        "type": "string",
+        "enum": [
+          "wave",
+          "2"
+        ],
+        "default": "wave",
+        "x-lumicore": {
+          "type": "enum",
+          "labels": [
+            "wave",
+            "Two rings"
+          ],
+          "transition": "crossfade"
+        }
+      },
+      "color": {
+        "title": "Color",
+        "type": "string",
+        "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+        "default": "#ff8000",
+        "x-lumicore": {
+          "type": "color",
+          "dep": {
+            "key": "shape",
+            "is_not": "2"
+          },
+          "transition": "glide"
+        }
+      },
+      "center": {
+        "title": "Center",
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "items": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "default": [
+          0,
+          0.5
+        ],
+        "x-lumicore": {
+          "type": "vec2",
+          "ui": [
+            -1,
+            1
+          ],
+          "scale": "linear",
+          "decimals": 2,
+          "transition": "glide"
+        }
+      },
+      "ease": {
+        "title": "Ease",
+        "type": "array",
+        "minItems": 4,
+        "maxItems": 4,
+        "items": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "default": [
+          0,
+          0,
+          255,
+          255
+        ],
+        "x-lumicore": {
+          "type": "curve",
+          "transition": "crossfade"
+        }
+      },
+      "flash": {
+        "title": "Flash",
+        "const": true,
+        "writeOnly": true,
+        "x-lumicore": {
+          "type": "trigger"
+        }
+      }
+    }
+  },
+  "saved_transition_ms": 2000
+}

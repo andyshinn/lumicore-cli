@@ -1,0 +1,39 @@
+$ lumicore effect list
+Effect  Name       Version  Origin
+fire    Fire       1        built in
+comets  Comets     1        built in
+kinds   All kinds  1        user
+broken  broken     damaged  user
+$ lumicore effect list --json
+{
+  "effects": [
+    {
+      "slug": "fire",
+      "builtin": true,
+      "name": "Fire",
+      "version": 1,
+      "hash": "83925afe0ff4dc811c38d0226b3e4c67d02adb88347f16d6f18328690962faf3"
+    },
+    {
+      "slug": "comets",
+      "builtin": true,
+      "name": "Comets",
+      "version": 1,
+      "hash": "9a2765e452d25ba785a65dedce9105bca4e43b3e1a8647c2b74b05f08684c574"
+    },
+    {
+      "slug": "kinds",
+      "builtin": false,
+      "name": "All kinds",
+      "version": 1,
+      "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    {
+      "slug": "broken",
+      "builtin": false,
+      "name": "broken",
+      "version": null,
+      "hash": null
+    }
+  ]
+}

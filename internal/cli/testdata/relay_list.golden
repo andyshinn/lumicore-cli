@@ -1,0 +1,21 @@
+$ lumicore relay list
+Relay  Name         Mode    State
+0      Strip power  light   on
+1      Fan          manual  off, soon on
+$ lumicore relay list --json
+{
+  "relays": [
+    {
+      "name": "Strip power",
+      "mode": "light",
+      "on": true,
+      "target": true
+    },
+    {
+      "name": "Fan",
+      "mode": "manual",
+      "on": false,
+      "target": true
+    }
+  ]
+}

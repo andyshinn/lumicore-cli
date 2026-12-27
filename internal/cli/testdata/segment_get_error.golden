@@ -1,0 +1,20 @@
+$ lumicore segment get 0
+Effect  fire
+Error   fire:12: attempt to \x1b[31mcall a nil value
+
+Parameter  Value
+cooling    55
+sparking   120
+palette    heat
+reverse    false
+$ lumicore segment get 0 --json
+{
+  "effect": "fire",
+  "params": {
+    "cooling": 55,
+    "sparking": 120,
+    "palette": "heat",
+    "reverse": false
+  },
+  "error": "fire:12: attempt to \u001b[31mcall a nil value"
+}

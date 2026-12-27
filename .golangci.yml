@@ -33,6 +33,12 @@ linters:
           deny:
             - pkg: github.com/BurntSushi/toml
               desc: only internal/profile reads the config file
+        text:
+          list-mode: lax
+          files: ["$all", "!**/internal/cli/preset.go"]
+          deny:
+            - pkg: golang.org/x/text
+              desc: only for the names of presets, as NFC
     misspell:
       locale: US
     revive:
