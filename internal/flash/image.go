@@ -24,9 +24,27 @@ type Part struct {
 	Data   []byte
 }
 
-// NewImage puts together what a release has for a chip. read returns a file of the release. Chip.Check checks
-// what is in them.
+// maxImage is more than any firmware needs: all parts are in memory at once.
+const maxImage = 32 << 20
+
+// NewImage puts together what a release has for a chip. read returns a file of the release, and is only called if
+// the list of files is good. Chip.Check checks what is in them.
 func NewImage(chip release.Chip, read func(release.File) ([]byte, error)) (*Image, error) {
+	missing := map[string]bool{release.Bootloader: true, release.PartitionTable: true, release.OTAData: true, release.App: true}
+	size := int64(0)
+	for _, file := range chip.Files {
+		if !missing[file.Kind] {
+			return nil, bad("the part %q is not known or there twice", file.Kind)
+		}
+		delete(missing, file.Kind)
+		size += file.Size
+	}
+	if len(missing) > 0 {
+		return nil, bad("it does not have bootloader, partition-table, otadata and app")
+	}
+	if size > min(chip.MinFlashSize, maxImage) {
+		return nil, bad("its files are larger than the flash")
+	}
 	image := &Image{MinFlashSize: chip.MinFlashSize, Mode: chip.FlashMode, Freq: chip.FlashFreq, Size: chip.FlashSize}
 	for _, file := range chip.Files {
 		data, err := read(file.File)

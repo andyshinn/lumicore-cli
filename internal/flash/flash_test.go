@@ -157,10 +157,32 @@ func TestNewImage(t *testing.T) {
 	if err != nil || s3.Parts[0].Offset != 0 || s3.Size != "8MB" || s3.Freq != "80m" {
 		t.Errorf("got %+v, %v", s3, err)
 	}
+	part := func(kind string, size int64) release.Part {
+		return release.Part{Kind: kind, File: release.File{Name: kind, Size: size}}
+	}
+	good := []release.Part{part(release.Bootloader, 1), part(release.PartitionTable, 1), part(release.OTAData, 1), part(release.App, 1)}
 	broken := errors.New("broken")
-	parts := release.Chip{Files: []release.Part{{Kind: release.App}}}
-	if _, err := flash.NewImage(parts, func(release.File) ([]byte, error) { return nil, broken }); !errors.Is(err, broken) {
-		t.Errorf("got %v", err)
+	for name, test := range map[string]struct {
+		files []release.Part
+		flash int64
+		reads int
+	}{
+		"good":            {good, 4 << 20, 1},
+		"another kind":    {append(good[:4:4], part("nvs", 1)), 4 << 20, 0},
+		"twice":           {append(good[:4:4], part(release.App, 1)), 4 << 20, 0},
+		"without app":     {good[:3], 4 << 20, 0},
+		"none":            {nil, 4 << 20, 0},
+		"too large":       {append(good[:3:3], part(release.App, 4<<20)), 4 << 20, 0},
+		"large for a CLI": {append(good[:3:3], part(release.App, 32<<20)), 128 << 20, 0},
+	} {
+		reads := 0
+		_, err := flash.NewImage(release.Chip{MinFlashSize: test.flash, Files: test.files}, func(release.File) ([]byte, error) {
+			reads++
+			return nil, broken
+		})
+		if reads != test.reads || (reads == 0 && code(err) != "bad_release") || (reads > 0 && !errors.Is(err, broken)) {
+			t.Errorf("%s: %d reads, %v", name, reads, err)
+		}
 	}
 }
 

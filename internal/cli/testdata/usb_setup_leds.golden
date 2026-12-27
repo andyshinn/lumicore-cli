@@ -5,7 +5,7 @@ Connecting to Example
 Type of the LEDs [ws2812]: GPIO of the data line [16]: Number of LEDs [60]: led_count must be a number
 Number of LEDs [60]: Order of the colors [grb]: The device refused this: data_pin: this value cannot work on this device
 GPIO of the data line [6]: The device refused this: clock_pin: this value cannot work on this device
-clock_pin [-1]: The device refused this: data_pin: this value cannot work on this device
+GPIO of the clock line [-1]: The device refused this: data_pin: this value cannot work on this device
 GPIO of the data line [12]: Waiting for the restart
 The device is ready: Lumicore 0.1.0 at 192.0.2.10:8080
 LEDs: 30 of type apa102 at GPIO 17, color order grb

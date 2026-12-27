@@ -67,6 +67,7 @@ type setup struct {
 	name    string
 	old     profile.Profile // of that name, empty if there is none
 	leds    []ledOption     // that were given
+	refused string          // the field of the LEDs that the device did not take
 }
 
 // needsToken tells whether something is done over the network, which needs the token and the id of the board.
@@ -318,11 +319,12 @@ func (s *setup) goOn(err error, done ...string) error {
 		command += " --name " + s.name
 	}
 	for _, option := range s.leds {
-		value := option.value
-		if e.Key != nil && *e.Key == option.key {
-			value = "VALUE" // not the refused one again
+		if option.key != s.refused {
+			command += " --" + option.flag() + "=" + option.value
 		}
-		command += " --" + option.flag() + " " + value
+	}
+	if s.refused != "" { // not the same value again, and perhaps it was not given
+		command += " --" + ledOption{key: s.refused}.flag() + "=VALUE"
 	}
 	e.Hint = strings.TrimSpace(e.Hint + happened + " Go on with: " + command)
 	return &e

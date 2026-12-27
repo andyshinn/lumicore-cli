@@ -335,7 +335,7 @@ func TestUSBSetupChecksFirst(t *testing.T) {
 	s.fails(output.ExitUsage, "usage", without("--ssid", 1)...)
 	s.fails(output.ExitUsage, "usage", without("--keep", 0)...)
 	for _, wrong := range [][]string{
-		{"--pixel-type", "WS 2812"}, {"--data-pin", "x"}, {"--data-pin=-1"}, {"--led-count", "0"}, {"--color-order", "rgg"},
+		{"--pixel-type", "WS 2812"}, {"--data-pin", "x"}, {"--data-pin=-1"}, {"--clock-pin=-2"}, {"--led-count", "0"}, {"--color-order", "rgg"},
 		{"--color-order", ""}, {"--led-count", "5", "--skip", "leds"}, {"--version", "1"},
 	} {
 		s.fails(output.ExitUsage, "usage", append(without("--dir", 1), wrong...)...)
@@ -579,7 +579,7 @@ func TestUSBSetupLEDsRefused(t *testing.T) {
 	old := d.Config
 	r := s.run(setupLEDs(s, "--data-pin", "6", "--led-count", "5")...)
 	want := "The profile desk is stored. Go on with: lumicore usb setup --port " + usbtest.Port +
-		" --skip flash,wifi,profile --data-pin VALUE --led-count 5\n"
+		" --skip flash,wifi,profile --led-count=5 --data-pin=VALUE\n"
 	if r.exit != output.ExitRefused || !strings.HasSuffix(r.err, want) || !strings.Contains(r.err, "data_pin") || !reflect.DeepEqual(d.Config, old) {
 		t.Errorf("got %+v", r)
 	}
@@ -591,6 +591,40 @@ func TestUSBSetupLEDsRefused(t *testing.T) {
 	s.fails(output.ExitConflict, "config_changed", setupLEDs(s, "--led-count", "5", "--yes")...)
 	if d.Config.LEDCount != 7 {
 		t.Errorf("got %d LEDs", d.Config.LEDCount)
+	}
+}
+
+// The device names a relay or the button if a pin of the LEDs is used twice. What is asked for, and what the command to
+// go on leaves open, is the pin of the LEDs.
+func TestUSBSetupLEDPinUsedTwice(t *testing.T) {
+	for _, test := range []struct {
+		options       []string
+		answers, open string // in a terminal, and in the command for a script
+	}{
+		{[]string{"--data-pin=12"}, "\n\n\n17\n", " --skip flash,wifi,profile --data-pin=VALUE\n"},
+		{[]string{"--data-pin=14"}, "\n\n\n17\n", " --skip flash,wifi,profile --data-pin=VALUE\n"},
+		{[]string{"--pixel-type=apa102"}, "\n\n\n18\n", " --skip flash,wifi,profile --pixel-type=apa102 --clock-pin=VALUE\n"},
+		{[]string{"--pixel-type=apa102", "--clock-pin=16"}, "\n\n\n18\n", " --skip flash,wifi,profile --pixel-type=apa102 --clock-pin=VALUE\n"},
+		{[]string{"--pixel-type=apa102", "--clock-pin=12"}, "\n\n\n18\n", " --skip flash,wifi,profile --pixel-type=apa102 --clock-pin=VALUE\n"},
+		{[]string{"--pixel-type=apa102", "--clock-pin=14"}, "\n\n\n18\n", " --skip flash,wifi,profile --pixel-type=apa102 --clock-pin=VALUE\n"},
+	} {
+		s, _, d := ready(t)
+		d.Config.ButtonPin = 14
+		if r := s.run(setupLEDs(s, test.options...)...); r.exit != output.ExitRefused || !strings.HasSuffix(r.err, test.open) {
+			t.Errorf("%v: got %+v", test.options, r)
+		}
+		s, _, d = ready(t)
+		d.Config.ButtonPin = 14
+		s.terminal, s.input = true, test.answers
+		s.must(setupLEDs(s, test.options...)...)
+		if c := d.Config; c.ButtonPin != 14 || c.Relays[0].Pin != 12 || (c.DataPin != 17 && c.ClockPin != 18) {
+			t.Errorf("%v: got %+v", test.options, c)
+		}
+	}
+	s, _, d := ready(t)
+	s.must(setupLEDs(s, "--pixel-type=apa102", "--clock-pin=18")...)
+	if d.Config.ClockPin != 18 {
+		t.Errorf("got %+v", d.Config)
 	}
 }
 

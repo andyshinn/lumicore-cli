@@ -15,6 +15,7 @@ import (
 type ledFlags struct {
 	PixelType  *string `help:"Type of the LEDs, such as ws2812." placeholder:"TYPE"`
 	DataPin    *int    `help:"GPIO of the data line." placeholder:"GPIO"`
+	ClockPin   *int    `help:"GPIO of the clock line, for types that have one, such as apa102." placeholder:"GPIO"`
 	LEDCount   *int    `name:"led-count" help:"Number of LEDs." placeholder:"N"`
 	ColorOrder *string `help:"Order of the colors, such as grb." placeholder:"ORDER"`
 }
@@ -25,11 +26,25 @@ type ledOption struct{ key, value string }
 func (o ledOption) flag() string { return strings.ReplaceAll(o.key, "_", "-") }
 
 // The questions, in their order: the type of the LEDs often decides the order of the colors.
-var ledQuestions = []struct{ key, prompt string }{
-	{"pixel_type", "Type of the LEDs"},
-	{"data_pin", "GPIO of the data line"},
-	{"led_count", "Number of LEDs"},
-	{"color_order", "Order of the colors"},
+var ledQuestions = []struct {
+	key, prompt string
+	ifRefused   bool // most devices do not need it, and only they know
+}{
+	{"pixel_type", "Type of the LEDs", false},
+	{"data_pin", "GPIO of the data line", false},
+	{"clock_pin", "GPIO of the clock line", true},
+	{"led_count", "Number of LEDs", false},
+	{"color_order", "Order of the colors", false},
+}
+
+// ledPrompt is the question for a field, or empty if it has none.
+func ledPrompt(key string) string {
+	for _, q := range ledQuestions {
+		if q.key == key {
+			return q.prompt
+		}
+	}
+	return ""
 }
 
 var pixelType = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
@@ -49,6 +64,12 @@ func (f *ledFlags) given() ([]ledOption, error) {
 			return nil, output.Usage("--data-pin: %d is not a GPIO", *f.DataPin)
 		}
 		given = append(given, ledOption{"data_pin", strconv.Itoa(*f.DataPin)})
+	}
+	if f.ClockPin != nil {
+		if *f.ClockPin < -1 { // -1 is none
+			return nil, output.Usage("--clock-pin: %d is not a GPIO", *f.ClockPin)
+		}
+		given = append(given, ledOption{"clock_pin", strconv.Itoa(*f.ClockPin)})
 	}
 	if f.LEDCount != nil {
 		if *f.LEDCount < 1 {
@@ -96,7 +117,7 @@ func (s *setup) setLEDs(client *api.Client) (*ledConfig, error) {
 		}
 	}
 	for _, q := range ledQuestions {
-		if !s.app.Out.Interactive() || slices.ContainsFunc(s.leds, func(o ledOption) bool { return o.key == q.key }) {
+		if q.ifRefused || !s.app.Out.Interactive() || slices.ContainsFunc(s.leds, func(o ledOption) bool { return o.key == q.key }) {
 			continue
 		}
 		if err := s.askField(config, q.key); err != nil {
@@ -105,16 +126,17 @@ func (s *setup) setLEDs(client *api.Client) (*ledConfig, error) {
 	}
 	saved, err := config.save(s.app, client)
 	for err != nil {
-		key, again := s.canAsk(config, err)
-		if !again {
+		s.refused = refusedLED(config, err)
+		if s.refused == "" || !s.app.Out.Interactive() {
 			return nil, err
 		}
-		s.app.Out.Note("The device refused this: %s: %s", key, explain(err).Message)
-		if err := s.askField(config, key); err != nil {
+		s.app.Out.Note("The device refused this: %s: %s", s.refused, explain(err).Message)
+		if err := s.askField(config, s.refused); err != nil {
 			return nil, err
 		}
 		saved, err = config.save(s.app, client)
 	}
+	s.refused = ""
 	if saved.Value.RestartRequired {
 		if _, err := restart(s.app, client); err != nil {
 			e := *explain(err)
@@ -126,35 +148,38 @@ func (s *setup) setLEDs(client *api.Client) (*ledConfig, error) {
 	return &ledConfig{now.PixelType, now.DataPin, now.LEDCount, now.ColorOrder}, nil
 }
 
-// canAsk returns the field that the device refused, if somebody can give another value. That can also be one that was
-// not asked for, such as the clock pin that some types need.
-func (s *setup) canAsk(config *deviceConfig, err error) (string, bool) {
+// refusedLED returns the field of ledQuestions that an error of the device is about, or an empty text. If a pin is used
+// twice, the device names the other use, such as relays[0].pin or button_pin.
+func refusedLED(config *deviceConfig, err error) string {
 	var refused *api.Error
-	if !s.app.Out.Interactive() || !errors.As(err, &refused) || !refused.InBody() || refused.Key == nil {
-		return "", false
+	if !errors.As(err, &refused) || !refused.InBody() || refused.Key == nil {
+		return ""
 	}
 	key := *refused.Key
+	if ledPrompt(key) != "" {
+		return key
+	}
+	if !strings.HasSuffix(key, "pin") {
+		return ""
+	}
 	for _, l := range config.leaves() {
-		// A pin that is used twice: the device can name the other use, such as relays[0].pin.
-		if l.key == key && strings.HasSuffix(key, "pin") && sameValue(l.value, config.values["data_pin"]) {
-			return "data_pin", true
+		if l.key != key {
+			continue
+		}
+		for _, pin := range []string{"data_pin", "clock_pin"} {
+			if value, found := config.values[pin]; found && sameValue(l.value, value) {
+				return pin
+			}
 		}
 	}
-	value, found := config.values[key]
-	return key, found && value.Kind() != '{' && value.Kind() != '['
+	return ""
 }
 
 // askField asks for a field until the answer has its type. An empty answer keeps the value.
 func (s *setup) askField(config *deviceConfig, key string) error {
-	prompt := key
-	for _, q := range ledQuestions {
-		if q.key == key {
-			prompt = q.prompt
-		}
-	}
 	old := config.values[key]
 	for {
-		answer, err := s.app.Out.Ask(s.app.Ctx, prompt, plainValue(old))
+		answer, err := s.app.Out.Ask(s.app.Ctx, ledPrompt(key), plainValue(old))
 		if err != nil {
 			return err
 		}
@@ -162,6 +187,11 @@ func (s *setup) askField(config *deviceConfig, key string) error {
 		if err != nil {
 			s.app.Out.Note("%s", err.Error())
 			continue
+		}
+		for i := range s.leds {
+			if s.leds[i].key == key {
+				s.leds[i].value = answer // for the command to go on
+			}
 		}
 		return config.set(key, value)
 	}

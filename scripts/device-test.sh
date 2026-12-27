@@ -379,15 +379,17 @@ fi
 
 # --- USB (C4)
 
-if [[ -n $port ]]; then
+# It ends early if something is not as it should be: the port could have another board than $host, and that must not
+# be changed, nor its token sent to $host.
+usb() {
+    local shown log got
     check 0 "[.ports[].name] | index(\"$port\")" usb list
     check 3 '.error.code == "port_not_found"' usb token --port /dev/lumicore-no-such-port
     check 2 '.error.code == "usage"' usb wifi --port "$port"
     check 2 '.error.code == "usage"' usb flash --port "$port" --host "$host" --keep
-    if [[ -n ${LUMICORE_TEST_RELEASE:-} ]]; then
-        check 2 '.error.code == "confirmation_needed"' usb flash --port "$port" --dir "$LUMICORE_TEST_RELEASE" --erase
-        check 0 ".id == \"$id\" and (.erased | not)" usb flash --port "$port" --dir "$LUMICORE_TEST_RELEASE" --keep
-    fi
+    # The id comes from the chip on the port, and $id from $host. This only restarts the board.
+    check 0 ".id == \"$id\" and .profile == \"usb\"" usb setup --port "$port" --skip flash,wifi --name usb || return
+    check 0 '.profiles[] | select(.name == "usb") | .has_token' profile list
 
     # The only command that shows the token, so not with check.
     shown=$("$lumicore" usb token --port "$port" 2>"$tmp/err" </dev/null)
@@ -396,8 +398,9 @@ if [[ -n $port ]]; then
         echo 'ok    0 usb token'
     else
         fail 'usb token does not show the right token'
+        return
     fi
-    token=$shown  # to look for it in what follows
+    token=$shown
 
     "$lumicore" usb log --port "$port" --reset --json >"$tmp/out" 2>"$tmp/err" </dev/null &
     log=$!
@@ -414,19 +417,23 @@ if [[ -n $port ]]; then
         fail "usb log: exit code $got"
     fi
 
-    # Last, because it waits until the device is back in the network.
-    check 0 ".id == \"$id\" and .profile == \"usb\"" usb setup --port "$port" --skip flash,wifi --name usb
-    check 0 '.profiles[] | select(.name == "usb") | .has_token' profile list
+    if [[ -n ${LUMICORE_TEST_RELEASE:-} ]]; then
+        check 2 '.error.code == "confirmation_needed"' usb flash --port "$port" --dir "$LUMICORE_TEST_RELEASE" --erase
+        check 0 ".id == \"$id\" and (.erased | not)" usb flash --port "$port" --dir "$LUMICORE_TEST_RELEASE" --keep || return
+    fi
 
-    # The LEDs: only their number, as above.
+    # The LEDs: only their number, as above. It waits until the device is back in the network.
     check 2 '.error.code == "usage"' usb setup --port "$port" --skip flash,wifi,profile --color-order rgg
     config=$original_config
-    check 0 ".leds.led_count == $first" usb setup --port "$port" --skip flash,wifi,profile --led-count "$first"
+    check 0 ".id == \"$id\" and .leds.led_count == $first" usb setup --port "$port" --skip flash,wifi,profile --led-count "$first"
     check 0 '.uptime_s < 60' device info
     put_back config "$config" "$first" || exit 1  # restore says what is lost
     config=
     check 0 '.restarted' device restart --profile usb
     check 0 ". == $original_config" config get
+}
+if [[ -n $port ]]; then
+    usb
 else
     echo "skip  the usb commands: LUMICORE_PORT is not set"
 fi

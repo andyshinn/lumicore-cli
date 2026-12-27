@@ -391,7 +391,8 @@ Not tried: ESP32-S3, Windows and Linux.
   file. The library does that too, but goes on if it gets no answer.
 - All parts, offsets and flash settings come from `manifest.json`, never from constants here. Each file's SHA-256 is checked first.
 - **Before anything is erased** the CLI checks the bytes of the parts, whatever the manifest says about them:
-  - There are exactly the four parts `bootloader`, `partition-table`, `otadata` and `app`, at places where the chip finds them.
+  - There are exactly the four parts `bootloader`, `partition-table`, `otadata` and `app`, at places where the chip finds them. Their number and their size
+    together, at most `min_flash_size` and 32 MB, are checked before any of them is read.
   - The headers of bootloader and app are for this chip, with the flash settings of the manifest, which the library must know for this chip.
   - OTA data and app are in their own partitions, and no part touches another one, such as NVS or LittleFS. All partitions fit into `min_flash_size`, and that
     into the flash of the board. A flash of unknown size is refused.
@@ -450,13 +451,14 @@ Not tried: ESP32-S3, Windows and Linux.
   - The `id` from the chip must be the one at the new address before that gets the token. The firmware does not tell its `id` on the port, so with
     `--skip flash` the CLI asks the chip through its loader, which restarts the device.
   - As with `profile add`, the new profile is not made the default.
-  - **LEDs:** pixel type, data pin, LED count and color order, from `--pixel-type`, `--data-pin`, `--led-count` and `--color-order`. In a terminal those
+  - **LEDs:** pixel type, data pin, LED count and color order, from `--pixel-type`, `--data-pin`, `--clock-pin`, `--led-count` and `--color-order`. In a terminal those
     that are missing are asked for, with the device's current values as defaults. That is at the end, because only the device knows them. In a script they stay as
     they are, and without any of these options the step does nothing.
   - They are sent as in §5.3, followed by a restart if the device wants one. They are sent also without a difference, because the answer says whether an earlier change
     still waits for a restart.
-  - The device checks the values. In a terminal its error leads back to the question, also for a field that was not asked for, such as `clock_pin` for
-    `apa102`. If it names another use of the same pin, such as `relays[0].pin`, the data pin is asked for again. In a script it is an error with exit code 5. The profile is stored then.
+  - The device checks the values. In a terminal its error leads back to the question, and the clock pin is only asked for then, because
+    only `apa102` needs one. If the device names another use of the same pin, such as `relays[0].pin` or `button_pin`, the pin of the LEDs is asked for again, not the other.
+    In a script it is an error with exit code 5, and the command to go on has `VALUE` for that field. The profile is stored then.
   - Before anything is erased the CLI finds what is wrong for each firmware and chip: no number, a pin below 0, no LEDs, or a color order that is not r, g and b
     once each. Which types and pins there are, only the device knows, so an unknown type is found at the end.
   - This step needs the token, so it reads that and the `id` also with `--skip profile`.

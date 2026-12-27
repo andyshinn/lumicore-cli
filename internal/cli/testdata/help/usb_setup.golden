@@ -27,6 +27,8 @@ Flags:
       --ssid=NAME            Name of the network. Without it you can choose one.
       --pixel-type=TYPE      Type of the LEDs, such as ws2812.
       --data-pin=GPIO        GPIO of the data line.
+      --clock-pin=GPIO       GPIO of the clock line, for types that have one,
+                             such as apa102.
       --led-count=N          Number of LEDs.
       --color-order=ORDER    Order of the colors, such as grb.
       --name=NAME            Name of the new profile.

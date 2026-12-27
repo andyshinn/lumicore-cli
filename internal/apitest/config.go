@@ -253,8 +253,8 @@ func (f field) text(out *string) *response {
 
 var hostname = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,30}[A-Za-z0-9])?$`)
 
-// configError returns the key of the first value that cannot work. Only the most likely ones of the classic
-// ESP32 are here, not all rules of the firmware.
+// configError returns the key of the first value that cannot work. The rules for pins are
+// those of config_error in the firmware for a classic ESP32. Pins that a board reserves are not here.
 func configError(c Config) string {
 	// Flash, and those that do not exist or cannot be outputs.
 	bad := func(pin int) bool {
@@ -271,13 +271,17 @@ func configError(c Config) string {
 		return "clock_pin"
 	}
 	used := []int{c.DataPin}
+	if c.PixelType == "apa102" {
+		used = append(used, c.ClockPin) // other types do not use it, also if it is set
+	}
 	for i, relay := range c.Relays {
 		if bad(relay.Pin) || relay.Pin == 1 || relay.Pin == 3 || slices.Contains(used, relay.Pin) {
 			return fmt.Sprintf("relays[%d].pin", i)
 		}
 		used = append(used, relay.Pin)
 	}
-	if slices.Contains(used, c.ButtonPin) {
+	noButton := bad(c.ButtonPin) && (c.ButtonPin < 34 || c.ButtonPin > 39) || c.ButtonPin == 1 || c.ButtonPin == 3
+	if c.ButtonPin != -1 && (noButton || slices.Contains(used, c.ButtonPin)) {
 		return "button_pin"
 	}
 	return ""
