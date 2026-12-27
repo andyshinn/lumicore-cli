@@ -97,6 +97,9 @@ func run(ctx context.Context, args []string, env Env, out *output.Output) error 
 		}
 	}
 	if bare {
+		if g.Host != "" && g.Profile != "" { // commands find this when they look for the device
+			return output.Usage("--host and --profile cannot be used together")
+		}
 		return command.PrintUsage(false)
 	}
 	return command.Run(newApp(ctx, out, &g.Globals, env))

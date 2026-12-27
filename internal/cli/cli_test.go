@@ -127,7 +127,7 @@ func TestStubsAreNotInHelp(t *testing.T) {
 func TestUsageErrors(t *testing.T) {
 	d := apitest.New(t)
 	for _, args := range [][]string{
-		{"nope"}, {"state", "nope"}, {"--nope"}, {"state", "--nope"}, {"--host="}, {"state", "--host", ""},
+		{"nope"}, {"state", "nope"}, {"--nope"}, {"state", "--nope"}, {"--host="}, {"state", "--host", ""}, {"--host", "a", "--profile", "b"}, {"state", "--host", "a", "--profile", "b"},
 		{"help", "nope"}, {"help", "state", "nope"}, {"help", "state", "get", "x"}, {"help", "version", "x"}, {"state", "get", "x"}, {"state", "set"}, {"state", "set", "--transition-ms", "1"},
 		{"state", "set", "--power", "maybe"}, {"state", "set", "--power="}, {"state", "set", "--brightness", "256"},
 		{"state", "set", "--brightness", "101%"}, {"state", "set", "--fps", "x"}, {"state", "set", "--dither="}, {"state", "set", "--interrupt", ""},
