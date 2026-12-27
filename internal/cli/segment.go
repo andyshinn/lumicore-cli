@@ -1,10 +1,11 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
+	"strconv"
 	"strings"
 
 	"github.com/andyshinn/lumicore-cli/internal/api"
@@ -206,7 +207,7 @@ func typeValue(schema api.ParamSchema, text string) (json.RawMessage, error) {
 		}
 		return schema.Const, nil
 	case schema.Type == "integer":
-		if n, ok := number(text); ok && math.Trunc(n) == n {
+		if _, ok := number(text); ok && isWhole(text) {
 			return json.RawMessage(text), nil
 		}
 		return nil, errors.New("must be an integer")
@@ -245,6 +246,23 @@ func number(text string) (float64, bool) {
 	var n float64
 	err := json.Unmarshal([]byte(text), &n)
 	return n, err == nil && text != "null" && strings.TrimSpace(text) == text
+}
+
+// isWhole tells whether a JSON number is an integer, such as 30, 30.0 and 3e1. A float64 would round
+// 30.0000000000000001 to one.
+func isWhole(number string) bool {
+	digits, exponent, _ := strings.Cut(strings.ToLower(strings.TrimPrefix(number, "-")), "e")
+	whole, fraction, _ := strings.Cut(digits, ".")
+	digits = whole + fraction
+	significant := strings.TrimRight(digits, "0")
+	if significant == "" || exponent == "" && len(significant) <= len(whole) {
+		return true
+	}
+	shift, err := strconv.Atoi(cmp.Or(exponent, "0"))
+	if err != nil {
+		return !strings.HasPrefix(exponent, "-") // far too large, or far too small
+	}
+	return len(whole)+shift >= len(significant)
 }
 
 func quote(text string) json.RawMessage {

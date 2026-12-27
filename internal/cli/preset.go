@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -221,13 +220,14 @@ func (c *PresetRenameCmd) Run(app *App) error {
 	}
 	renamed, err := client.CopyPreset(app.Ctx, *old, newName)
 	if err != nil {
-		var refused *api.Error
-		if errors.As(err, &refused) && refused.Code == "storage_full" {
-			e := explain(err)
+		e := explain(err)
+		switch e.Code {
+		case "storage_full":
 			e.Hint = "Renaming needs room for one more preset for a moment. Nothing was changed."
-			return e
+		case "bad_answer":
+			e.Hint = oldName + " was not deleted. See: lumicore preset list"
 		}
-		return err
+		return e
 	}
 	if err := client.DeletePreset(app.Ctx, oldName); err != nil && !isNotFound(err) {
 		e := explain(err)

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -142,7 +141,8 @@ func (c *PalettePushCmd) read(app *App) (json.RawMessage, error) {
 		e := &output.Error{Exit: output.ExitError, Code: "invalid_json", Message: fmt.Sprintf("%s is not JSON: %v", c.File, err)}
 		var syntax *json.SyntaxError
 		if errors.As(err, &syntax) {
-			e.Line = 1 + bytes.Count(text[:min(int(syntax.Offset), len(text))], []byte("\n"))
+			// The offset is after the character that is wrong, which can be a line end.
+			e.Line = 1 + bytes.Count(text[:min(max(int(syntax.Offset)-1, 0), len(text))], []byte("\n"))
 			e.Message = fmt.Sprintf("%s:%d: not JSON: %v", c.File, e.Line, err)
 		}
 		return nil, e
@@ -184,7 +184,7 @@ func (c *PalettePullCmd) Run(app *App) error {
 			}
 		})
 	}
-	if err := savePulled(app, c.File, text); err != nil {
+	if err := saveFile(app, c.File, text); err != nil {
 		return err
 	}
 	result := map[string]string{"slug": c.Slug, "hash": palette.Value.Hash, "file": c.File}
@@ -212,29 +212,6 @@ func paletteFile(p api.Palette) ([]byte, error) {
 		}
 	}
 	return out.Bytes(), err
-}
-
-// savePulled writes a file, and asks if there is a different one.
-func savePulled(app *App, path string, content []byte) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
-	if errors.Is(err, fs.ErrExist) {
-		old, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if bytes.Equal(old, content) {
-			return nil
-		}
-		if err := app.Confirm("Replace the file %s?", path); err != nil {
-			return err
-		}
-		return os.WriteFile(path, content, 0o666)
-	}
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(content)
-	return errors.Join(err, file.Close())
 }
 
 // PaletteDeleteCmd is "palette delete".

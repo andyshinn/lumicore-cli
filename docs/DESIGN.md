@@ -88,14 +88,15 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 
 - `palette pull` writes the object with `name` and `stops` to stdout or to `-o`, and `push` takes exactly that, `-` for stdin with `--slug`.
   On stdout it is the same JSON with and without `--json`. With `-o` the result has `slug`, `hash` and `file`.
+  A file that is replaced is only replaced when the new one is complete.
 - `push` removes the spaces, because the device counts them too. The slug is the file name without `.json`, or `--slug`.
 
 ### 2.3 Presets
 
 - The names of new presets are sent as NFC (FW §6.7). To find a preset, the name counts as it was given first, then as NFC, then any that has the
   same NFC: other clients may have saved it differently, and it must be possible to delete it.
-- `preset rename` stores the entry of the list under the new name, with all its fields, and deletes the old one only after a complete answer. If
-  that `DELETE` fails, both are there and the error says so. It needs room for one more preset for a moment. A damaged preset cannot be renamed.
+- `preset rename` stores the entry of the list under the new name, with all its fields, and deletes the old one only if the device
+  answers with the same preset. If that `DELETE` fails, both are there and the error says so. It needs room for one more preset for a moment. A damaged preset cannot be renamed.
 - `preset save` and `rename` look at the list and ask before they replace another preset. The device cannot do that check together with the
   change, so one that somebody saves in the same moment can still be replaced.
 

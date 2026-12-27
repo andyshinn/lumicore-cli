@@ -71,6 +71,23 @@ func TestPresetSaveAndApply(t *testing.T) {
 	}
 }
 
+// The preset has the effect that is selected, not the script.
+func TestPresetSaveWhileLive(t *testing.T) {
+	d := apitest.New(t)
+	s := on(t, d)
+	s.must("segment", "set", "0", "-p", "cooling=30")
+	d.Update(func(d *apitest.Device) { d.RunScript(d.Effects[2]) })
+	s.must("preset", "save", "Evening")
+	d.Update(func(d *apitest.Device) {
+		if d.Segment.Script == nil {
+			t.Error("saving has ended the live script")
+		}
+	})
+	if got := s.must("preset", "apply", "Evening", "--json").out; !strings.Contains(got, `"cooling": 30`) {
+		t.Errorf("got %s", got)
+	}
+}
+
 func TestPresetSaveReplacesOnlyWhenAsked(t *testing.T) {
 	d := withPresets(t, composed)
 	s := on(t, d)
@@ -147,13 +164,18 @@ func TestPresetRenameLosesNothing(t *testing.T) {
 	full := apitest.Answer(507, nil, `{"error":{"code":"storage_full","message":"there are 32 presets already, delete one"}}`)
 	damaged := withPresets(t, "Old", "New")
 	damaged.Presets[0].Segments = nil
-	for name, test := range map[string]struct {
+	type renaming struct {
 		device   *apitest.Device
 		exit     int
 		code     string
 		old, new string
 		left     string
-	}{
+	}
+	const segments = `"segments":[{"effect":"fire","params":{"cooling":30,"extra":1.50}}]}`
+	answers := func(body string) renaming {
+		return renaming{fault(withPresets(t, "Old"), apitest.Pass, apitest.Answer(200, nil, body)), output.ExitError, "bad_answer", "Old", "New", "Old"}
+	}
+	for name, test := range map[string]renaming{
 		"same name":         {withPresets(t, "Old"), output.ExitUsage, "usage", "Old", "Old", "Old"},
 		"another one":       {withPresets(t, "Old", "New"), output.ExitUsage, "confirmation_needed", "Old", "New", "Old|New"},
 		"unknown":           {withPresets(t, "New"), output.ExitRefused, "not_found", "Old", "New", "New"},
@@ -164,6 +186,12 @@ func TestPresetRenameLosesNothing(t *testing.T) {
 		"connection breaks": {fault(withPresets(t, "Old"), apitest.Pass, apitest.Drop), output.ExitUnreachable, "unreachable", "Old", "New", "Old"},
 		"answer breaks off": {fault(withPresets(t, "Old"), apitest.Pass, apitest.BreakOff), output.ExitUnreachable, "unreachable", "Old", "New", "Old"},
 		"strange answer":    {fault(withPresets(t, "Old"), apitest.Pass, apitest.Answer(200, nil, "{}")), output.ExitError, "bad_answer", "Old", "New", "Old"},
+		"no segments":       answers(`{"name":"New"}`),
+		"stored damaged":    answers(`{"name":"New","transition_ms":null,"segments":null}`),
+		"another name":      answers(`{"name":"Other","transition_ms":700,` + segments),
+		"another time":      answers(`{"name":"New","transition_ms":null,` + segments),
+		"another effect":    answers(`{"name":"New","transition_ms":700,"segments":[{"effect":"flow","params":{}}]}`),
+		"another value":     answers(`{"name":"New","transition_ms":700,` + strings.Replace(segments, "30", "31", 1)),
 		"cannot delete":     {fault(withPresets(t, "Old"), apitest.Pass, apitest.Pass, refuse), output.ExitRefused, "save_failed", "Old", "New", "Old|New"},
 	} {
 		t.Run(name, func(t *testing.T) {

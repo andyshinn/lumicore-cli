@@ -95,9 +95,15 @@ func TestPalettePush(t *testing.T) {
 	if r := s.fails(output.ExitRefused, "out_of_range", "palette", "push", file); !strings.Contains(r.err, `"key":"stops[1].at"`) {
 		t.Errorf("got %s", r.err)
 	}
-	writeFile(t, file, "{\n\"name\": x\n}")
-	if r := s.fails(output.ExitError, "invalid_json", "palette", "push", file); !strings.Contains(r.err, `"line":2`) {
-		t.Errorf("got %s", r.err)
+	for text, line := range map[string]string{
+		"{\n\"name\": x\n}": `"line":2}`,
+		"{\"name\": \"x\"," + strings.Repeat("\n", 9) + "x}": `"line":10}`,
+		"{\n\"name\": \"x\n\"}":                              `"line":2}`,
+	} {
+		writeFile(t, file, text)
+		if r := s.fails(output.ExitError, "invalid_json", "palette", "push", file); !strings.Contains(r.err, line) {
+			t.Errorf("%q: got %s, want %s", text, r.err, line)
+		}
 	}
 	s.fails(output.ExitUsage, "usage", "palette", "push", "-")
 	s.fails(output.ExitError, "error", "palette", "push", filepath.Join(folder, "missing.json"))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 )
 
@@ -55,6 +56,7 @@ func (c *Client) SavePreset(ctx context.Context, name string, transitionMS *int)
 }
 
 // CopyPreset stores an entry of the list under another name, with everything that is in it.
+// It only succeeds if the device answers with exactly that, so that the old one can be deleted.
 func (c *Client) CopyPreset(ctx context.Context, preset Result[Preset], name string) (Result[Preset], error) {
 	var entry Object
 	if err := json.Unmarshal(preset.Raw, &entry); err != nil {
@@ -73,7 +75,26 @@ func (c *Client) CopyPreset(ctx context.Context, preset Result[Preset], name str
 	if err != nil {
 		return Result[Preset]{}, err
 	}
-	return decode[Preset](c, answer)
+	stored, err := decode[Preset](c, answer)
+	if err == nil && (stored.Value.Name != name || !hasFields(stored.Raw, entry)) {
+		err = &AnswerError{Code: "bad_answer", Host: c.host, Text: "did not answer with the preset " + name + " as it was sent"}
+	}
+	return stored, err
+}
+
+// hasFields tells whether an object has all these fields with the same values.
+func hasFields(object json.RawMessage, fields Object) bool {
+	var got Object
+	if json.Unmarshal(object, &got) != nil {
+		return false
+	}
+	for _, field := range fields {
+		var is, want any
+		if json.Unmarshal(got.Get(field.Name), &is) != nil || json.Unmarshal(field.Value, &want) != nil || !reflect.DeepEqual(is, want) {
+			return false
+		}
+	}
+	return true
 }
 
 // DeletePreset deletes a preset. The light does not change.

@@ -61,6 +61,7 @@ func TestSegmentSetSends(t *testing.T) {
 		"reset":            {"--reset", reset},
 		"reset but one":    {"--reset -p cooling=30", strings.Replace(reset, "55", "30", 1)},
 		"numbers":          {"--effect kinds -p speed=1e0 -p hold=30.0", kinds + `{"speed":1e0,"hold":30.0}}`},
+		"whole numbers":    {"--effect kinds -p hold=300e-1 -p speed=1e-400", kinds + `{"hold":300e-1,"speed":1e-400}}`},
 		"option as number": {"--effect kinds -p shape=2", kinds + `{"shape":"2"}}`},
 		"earlier name":     {"--effect kinds -p pace=2", kinds + `{"speed":2}}`},
 		"lists":            {"--effect kinds -p center=[0,1] -p ease=1,2,3,4", kinds + `{"center":[0,1],"ease":[1,2,3,4]}}`},
@@ -85,7 +86,7 @@ func TestSegmentSetWrongParams(t *testing.T) {
 		"usage":       {"cooling", "=3", ""},
 		"unknown_key": {"count=3"},
 		"invalid_type": {
-			"speed=fast", "speed=", "speed=inf", "speed=0x10", "speed=null", "hold=1.5", "hold=true",
+			"speed=fast", "speed=", "speed=inf", "speed=0x10", "speed=null", "hold=1.5", "hold=30.0000000000000001", "hold=1e-400", "hold=-1e-99999999999999999999", "hold=305e-1", "hold=true",
 			"center=1", "center=1,2,3", "center=1,x", "ease=1,2,3,4.5", "flash=false",
 		},
 	} {
@@ -115,6 +116,7 @@ func TestSegmentSetRefusedByTheDevice(t *testing.T) {
 
 func TestSegmentSetWhileLive(t *testing.T) {
 	d := apitest.New(t)
+	d.Segment.Params[0].JSON = "30"
 	d.RunScript(d.Effects[2])
 	s := on(t, d)
 	s.must("segment", "set", "0", "-p", "speed=2", "-p", "shape=2", "-p", "color=#00ff00", "-p", "center=0,1", "-p", "flash=true")
@@ -125,7 +127,9 @@ func TestSegmentSetWhileLive(t *testing.T) {
 	s.fails(output.ExitRefused, "unknown_key", "segment", "set", "0", "-p", "cooling=1")
 	s.fails(output.ExitRefused, "invalid_type", "segment", "set", "0", "-p", "speed=fast")
 	s.fails(output.ExitError, "no_schema", "segment", "set", "0", "--reset")
-	s.must("segment", "set", "0", "--effect", "fire", "--reset")
+	if got := s.must("segment", "set", "0", "--effect", "fire").out; !strings.Contains(got, "cooling    30") {
+		t.Errorf("the values before the live script are gone: %s", got)
+	}
 	d.Update(func(d *apitest.Device) {
 		if d.Segment.Script != nil {
 			t.Error("the live script still runs")
