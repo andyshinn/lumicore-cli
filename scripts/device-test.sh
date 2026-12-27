@@ -34,6 +34,8 @@ restore() {
             --data-binary "$config" "http://$host/api/v1/config" ||
             { echo "FAIL  the config was not put back: $config" >&2; status=1; }
     fi
+    # The device saves 3 s after the last change. The next user of the board may reset it at once.
+    [[ -z $state ]] || sleep 5
     rm -rf "$tmp"
 }
 trap 'status=$?; trap "" INT TERM HUP; restore; exit $status' EXIT
