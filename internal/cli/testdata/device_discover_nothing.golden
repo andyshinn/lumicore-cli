@@ -5,6 +5,7 @@ Looking for devices...
 Possible reasons:
 - The device is off, or not in this Wi-Fi yet.
 - It is in another network than this computer, such as one for guests. mDNS does not go from one to the other.
+- The Wi-Fi loses or delays mDNS when it is busy. Try it again.
 - A firewall or VPN on this computer, or the router, blocks mDNS (UDP port 5353).
 - mdns_enabled is off in the config of the device. Its address, from the router for example, still works with --host.
 - macOS: the app in which this runs may need permission, in System Settings > Privacy & Security > Local Network.

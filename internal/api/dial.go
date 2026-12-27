@@ -12,7 +12,10 @@ import (
 	"github.com/andyshinn/lumicore-cli/internal/discover"
 )
 
-const dialTimeout = 5 * time.Second
+const (
+	dialTimeout = 5 * time.Second
+	nameTimeout = discover.Longest
+)
 
 // dial tries IPv4 first and alone: the device has no IPv6 address, and asking for one can take
 // seconds with .local names.
@@ -106,9 +109,9 @@ func dialAny(ctx context.Context, addresses []netip.Addr, port string) (net.Conn
 	return nil, first
 }
 
-// find returns the first answer. It fails when both ways have failed, or after dialTimeout.
+// find returns the first answer. It fails when both ways have failed, or after nameTimeout.
 func (r *resolver) find(ctx context.Context, name string) ([]netip.Addr, error) {
-	limited, cancel := context.WithTimeout(ctx, dialTimeout)
+	limited, cancel := context.WithTimeout(ctx, nameTimeout)
 	defer cancel()
 	type answer struct {
 		addresses []netip.Addr

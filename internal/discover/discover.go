@@ -20,6 +20,10 @@ const (
 	// Window is long enough for a device whose Wi-Fi loses one or two of the questions.
 	Window = 3 * time.Second
 
+	// Longest is how long to ask while nobody answers. After a burst of mDNS packets an access point can pass
+	// questions on 5 s late, to all devices.
+	Longest = 10 * time.Second
+
 	// MaxTTL is the longest time for which the address of a name may be kept.
 	MaxTTL = 2 * time.Minute
 
@@ -44,27 +48,42 @@ type Device struct {
 // Log gets a line about what happens. It can be nil.
 type Log func(format string, args ...any)
 
-// Browse looks for devices during the window. Finding none is not an error, but not being able to ask is.
-func Browse(ctx context.Context, window time.Duration, log Log) ([]Device, error) {
+// Browse looks for devices for the time of Window, and while there is none, up to Longest. Finding none is not
+// an error, but not being able to ask is.
+func Browse(ctx context.Context, log Log) ([]Device, error) {
 	n, err := open(log)
 	if err != nil {
 		return nil, err
 	}
-	return n.browse(ctx, window)
+	return n.browse(ctx, Window, Longest)
 }
 
-func (n *network) browse(ctx context.Context, window time.Duration) ([]Device, error) {
-	limited, cancel := context.WithTimeout(ctx, window)
+func (n *network) browse(ctx context.Context, window, longest time.Duration) ([]Device, error) {
+	limited, cancel := context.WithTimeout(ctx, longest)
 	defer cancel()
 	found := collector{instances: map[key]*instance{}, addresses: map[key][]netip.Addr{}}
-	err := n.ask(limited, found.questions, func(from netip.Addr, m *dns.Msg) bool {
+	start := time.Now()
+	rounds := 0 // since there is a device
+	questions := func() []dns.Question {
+		if len(found.devices(func(string, ...any) {})) > 0 {
+			rounds++
+		} else {
+			rounds = 0 // the only one has said goodbye
+		}
+		// After the first device there is one more round for others: what delays one delays all.
+		if rounds > 1 && time.Since(start) >= window {
+			return nil
+		}
+		return found.questions()
+	}
+	err := n.ask(limited, questions, func(from netip.Addr, m *dns.Msg) bool {
 		found.add(from, m)
 		return false
 	})
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if !errors.Is(err, context.DeadlineExceeded) {
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return nil, err
 	}
 	return found.devices(n.log), nil

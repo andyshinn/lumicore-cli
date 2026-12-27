@@ -124,7 +124,7 @@ func (s *session) streams(out, err *bytes.Buffer) Env {
 			return os.WriteFile(path, []byte(s.edit(string(text))), 0o600)
 		},
 		OS: "darwin", // for the golden files, on each system
-		Browse: func(context.Context, time.Duration, discover.Log) ([]discover.Device, error) {
+		Browse: func(context.Context, discover.Log) ([]discover.Device, error) {
 			return s.devices, s.browseErr
 		},
 		Streams: output.Streams{
