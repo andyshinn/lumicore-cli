@@ -270,9 +270,30 @@ func TestBrowse(t *testing.T) {
 		question.Response = false
 		return []*dns.Msg{refused, question, announce(t, "Desk", "desk.local.", "192.0.2.10", "id="+idA)}
 	})
-	got, err := n.browse(t.Context(), Window)
+	got, err := n.browse(t.Context(), Window, Longest)
 	if err != nil || len(got) != 1 || got[0].ID != idA {
 		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
+// The access point passes the questions on after the window. The second device answers a little later.
+func TestLateAnswers(t *testing.T) {
+	n := fakeNetwork(t, func(n int, _ *dns.Msg) []*dns.Msg {
+		switch n {
+		case 2:
+			return []*dns.Msg{announce(t, "Desk", "desk.local.", "192.0.2.10", "id="+idA)}
+		case 3:
+			return []*dns.Msg{announce(t, "Shelf", "shelf.local.", "192.0.2.11", "id="+idB)}
+		}
+		return nil
+	})
+	start := time.Now()
+	got, err := n.browse(t.Context(), 2*pause, time.Minute)
+	if err != nil || len(got) != 2 {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if took := time.Since(start); took > 20*time.Second {
+		t.Errorf("goes on for %v after the first device", took)
 	}
 }
 
@@ -281,7 +302,7 @@ func TestAnswersFromOutsideDoNotCount(t *testing.T) {
 		return []*dns.Msg{announce(t, "Desk", "desk.local.", "192.0.2.10", "id="+idA)}
 	})
 	n.local = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
-	if got, err := n.browse(t.Context(), 200*time.Millisecond); err != nil || len(got) != 0 {
+	if got, err := n.browse(t.Context(), 0, 200*time.Millisecond); err != nil || len(got) != 0 {
 		t.Errorf("got %+v, %v", got, err)
 	}
 }
@@ -289,7 +310,7 @@ func TestAnswersFromOutsideDoNotCount(t *testing.T) {
 func TestBrowseIsStopped(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	n := fakeNetwork(t, func(int, *dns.Msg) []*dns.Msg { cancel(); return nil })
-	if _, err := n.browse(ctx, time.Minute); !errors.Is(err, context.Canceled) {
+	if _, err := n.browse(ctx, time.Minute, time.Minute); !errors.Is(err, context.Canceled) {
 		t.Errorf("got %v", err)
 	}
 }
@@ -298,7 +319,7 @@ func TestNothingCanBeSent(t *testing.T) {
 	n := fakeNetwork(t, func(int, *dns.Msg) []*dns.Msg { return nil })
 	n.close()
 	var notSent *SendError
-	if _, err := n.browse(t.Context(), time.Minute); !errors.As(err, &notSent) {
+	if _, err := n.browse(t.Context(), time.Minute, time.Minute); !errors.As(err, &notSent) {
 		t.Errorf("got %v", err)
 	}
 }

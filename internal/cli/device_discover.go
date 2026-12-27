@@ -17,7 +17,7 @@ type DeviceDiscoverCmd struct{}
 
 // Help is shown with --help.
 func (*DeviceDiscoverCmd) Help() string {
-	return "Devices are found with mDNS, for 3 seconds. Several can have the same name, and a host name can move from one to " +
+	return "Devices are found with mDNS, in 3 seconds, or in up to 10 if none answers sooner. Several can have the same name, and a host name can move from one to " +
 		"another: only the ID says which device it is."
 }
 
@@ -30,7 +30,7 @@ func (*DeviceDiscoverCmd) Run(app *App) error {
 		log = func(format string, args ...any) { app.Out.Debug(fmt.Sprintf(format, args...)) }
 	}
 	app.Out.Note("Looking for devices...")
-	devices, err := app.env.Browse(app.Ctx, discover.Window, log)
+	devices, err := app.env.Browse(app.Ctx, log)
 	if err != nil {
 		return app.cannotLook(err)
 	}
@@ -66,6 +66,7 @@ func (a *App) whyNone() {
 	a.Out.Note("Possible reasons:")
 	a.Out.Note("- The device is off, or not in this Wi-Fi yet.")
 	a.Out.Note("- It is in another network than this computer, such as one for guests. mDNS does not go from one to the other.")
+	a.Out.Note("- The Wi-Fi loses or delays mDNS when it is busy. Try it again.")
 	a.Out.Note("- A firewall or VPN on this computer, or the router, blocks mDNS (UDP port 5353).")
 	a.Out.Note("- mdns_enabled is off in the config of the device. Its address, from the router for example, still works with --host.")
 	if a.env.OS == "darwin" {

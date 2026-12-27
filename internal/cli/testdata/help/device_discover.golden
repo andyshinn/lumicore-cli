@@ -2,8 +2,9 @@ Usage: lumicore device discover
 
 List the devices on the network.
 
-Devices are found with mDNS, for 3 seconds. Several can have the same name, and
-a host name can move from one to another: only the ID says which device it is.
+Devices are found with mDNS, in 3 seconds, or in up to 10 if none answers
+sooner. Several can have the same name, and a host name can move from one to
+another: only the ID says which device it is.
 
 Flags:
   -h, --help               Show context-sensitive help.

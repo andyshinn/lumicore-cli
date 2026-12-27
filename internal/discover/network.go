@@ -99,8 +99,8 @@ type packet struct {
 	m    *dns.Msg
 }
 
-// ask sends the questions, again and again, and gives each answer to take. It ends when take returns true,
-// or with the error of ctx. It closes the network.
+// ask sends the questions, again and again, and gives each answer to take. It ends when take returns true or
+// there are no more questions, or with the error of ctx. It closes the network.
 func (n *network) ask(ctx context.Context, questions func() []dns.Question, take func(netip.Addr, *dns.Msg) bool) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // for the readers
@@ -118,7 +118,11 @@ func (n *network) ask(ctx context.Context, questions func() []dns.Question, take
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-next.C:
-			if err := n.send(questions()); err == nil {
+			q := questions()
+			if len(q) == 0 {
+				return nil
+			}
+			if err := n.send(q); err == nil {
 				sent = true
 			} else if !sent {
 				return err

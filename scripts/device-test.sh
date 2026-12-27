@@ -217,7 +217,11 @@ fi
 
 check 0 ".devices | map(select(.id == \"$id\" and .api == \"/api/v1\")) | length == 1" device discover
 name=$(jq -r ".devices[] | select(.id == \"$id\") | .host" "$tmp/out")
-check 0 ".id == \"$id\"" device info --host "${name:-not-found.local}"
+if [[ -n $name ]]; then
+    check 0 ".id == \"$id\"" device info --host "$name"
+else
+    echo "skip  the .local name: device discover did not find it"
+fi
 
 # --- profiles (C0)
 
