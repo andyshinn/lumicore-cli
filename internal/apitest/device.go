@@ -1,5 +1,6 @@
 // Package apitest is a fake device for tests. It follows §6 of the firmware's design and
 // components/lc_http/src/http_api.cpp there. contract_test.go can compare it with a real one.
+// One difference is on purpose: OPTIONS, which browsers send, is answered with 405.
 //
 // To add endpoints, make a file with the handlers and a function that returns their routes, and add
 // that function to New. Handlers run one at a time and hold the lock of the Device.
@@ -99,6 +100,9 @@ func (d *Device) Next(faults ...Fault) {
 	d.faults = append(d.faults, faults...)
 }
 
+// ClearFaults drops the faults that are left. Call it within Update.
+func (d *Device) ClearFaults() { d.faults = nil }
+
 // Busy is what the device answers when it can do nothing at the moment.
 func Busy(w http.ResponseWriter, _ Request) bool {
 	write(w, failure(http.StatusServiceUnavailable, "busy", "try again"))
@@ -108,12 +112,28 @@ func Busy(w http.ResponseWriter, _ Request) bool {
 // Pass lets the device answer.
 func Pass(http.ResponseWriter, Request) bool { return false }
 
+// Drop closes the connection without an answer.
+func Drop(http.ResponseWriter, Request) bool { panic(http.ErrAbortHandler) }
+
 // BreakOff closes the connection in the middle of an answer.
 func BreakOff(w http.ResponseWriter, _ Request) bool {
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = io.WriteString(w, `{"on":true,`)
 	_ = http.NewResponseController(w).Flush()
 	panic(http.ErrAbortHandler)
+}
+
+// Raw sends bytes that need not be HTTP, and closes the connection.
+func Raw(text string) Fault {
+	return func(w http.ResponseWriter, _ Request) bool {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			panic(err)
+		}
+		_, _ = io.WriteString(conn, text)
+		_ = conn.Close()
+		return true
+	}
 }
 
 // Answer sends a fixed answer.

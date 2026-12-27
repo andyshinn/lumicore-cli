@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -70,6 +71,36 @@ func TestProfileAddChecksFirst(t *testing.T) {
 	s.fails(output.ExitUnreachable, "unreachable", "profile", "add", "a", "--host", d.Host())
 	if text := s.readConfig(); text != "" {
 		t.Errorf("something was stored: %s", text)
+	}
+}
+
+func TestProfileChangedMeanwhile(t *testing.T) {
+	d := apitest.New(t)
+	const desk = "[profiles.desk]\nhost = \"a\"\n"
+	const other = "[profiles.other]\nhost = \"b\"\n"
+	for name, test := range map[string]struct{ before, during, code string }{
+		"another one was added":   {"", other, ""},
+		"it was added":            {"", desk, "profile_changed"},
+		"it was deleted":          {desk + other, other, "profile_changed"},
+		"another one was deleted": {desk + other, desk, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSession(t)
+			s.writeConfig(test.before)
+			d.Next(func(http.ResponseWriter, apitest.Request) bool { s.writeConfig(test.during); return false })
+			args := []string{"profile", "add", "desk", "--host", d.Host(), "--yes"}
+			if test.code != "" {
+				s.fails(output.ExitError, test.code, args...)
+				if got := s.readConfig(); got != test.during {
+					t.Errorf("stored: %s", got)
+				}
+				return
+			}
+			s.must(args...)
+			if got, want := strings.Contains(s.readConfig(), "profiles.other"), strings.Contains(test.during, "other"); got != want {
+				t.Errorf("stored: %s", s.readConfig())
+			}
+		})
 	}
 }
 

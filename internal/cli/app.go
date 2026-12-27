@@ -108,6 +108,21 @@ func (a *App) Profiles() (*profile.File, error) {
 	return known, nil
 }
 
+// ChangeProfiles changes the config file of the CLI. change gets it as it is now, which can be different
+// from what Profiles returned: another process may have written it in between.
+func (a *App) ChangeProfiles(change func(*profile.File) error) (*profile.File, error) {
+	seen, err := a.Profiles()
+	if err != nil {
+		return nil, err
+	}
+	known, err := profile.Change(seen.Path(), change)
+	if err != nil {
+		return nil, err
+	}
+	a.profiles = known
+	return known, nil
+}
+
 // fileToken reads --token-file. The errors do not contain what is in the file.
 func (a *App) fileToken() (api.Token, error) {
 	if a.TokenFile == "" {

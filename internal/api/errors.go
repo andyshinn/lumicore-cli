@@ -26,8 +26,8 @@ func (e *Error) Error() string {
 
 // NetworkError means that there was no complete answer.
 type NetworkError struct {
-	Host string
-	Err  error
+	Host   string
+	Reason string
 	// Connected is false if no connection was made, so nothing was sent.
 	Connected bool
 	// Unsure: the request changes something, and the device may have done it.
@@ -36,17 +36,15 @@ type NetworkError struct {
 }
 
 func (e *NetworkError) Error() string {
-	text := fmt.Sprintf("cannot reach %s: %v", e.Host, e.Err)
+	text := fmt.Sprintf("cannot reach %s: %s", e.Host, e.Reason)
 	if e.Connected {
-		text = fmt.Sprintf("the connection to %s failed: %v", e.Host, e.Err)
+		text = fmt.Sprintf("the connection to %s failed: %s", e.Host, e.Reason)
 	}
 	if e.Unsure {
 		text += " (the change may have been made or not)"
 	}
 	return text
 }
-
-func (e *NetworkError) Unwrap() error { return e.Err }
 
 // WrongDeviceError means that another device than expected answers at the address. The token was not
 // sent to it.

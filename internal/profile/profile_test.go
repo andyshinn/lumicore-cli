@@ -5,8 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/andyshinn/lumicore-cli/internal/api"
 )
@@ -123,7 +126,7 @@ func TestDamagedFile(t *testing.T) {
 }
 
 func TestSave(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "new", "config.toml")
+	path := filepath.Join(t.TempDir(), "config.toml")
 	f, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +136,7 @@ func TestSave(t *testing.T) {
 	if err := f.SetDefault("a.b"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Save(); err != nil {
+	if err := f.save(); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS != "windows" {
@@ -151,7 +154,7 @@ func TestSave(t *testing.T) {
 	if err := f.Delete("a.b"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Save(); err != nil {
+	if err := f.save(); err != nil {
 		t.Fatal(err)
 	}
 	text, err := os.ReadFile(path)
@@ -167,14 +170,18 @@ func TestSave(t *testing.T) {
 func TestSaveKeepsWhatItDoesNotKnow(t *testing.T) {
 	f := load(t, "future = 1\n"+strings.Replace(example, "[profiles.desk]", "[profiles.desk]\nroom = \"x\"", 1))
 	f.Put(Profile{Name: "new", Host: "a"})
-	if err := f.Save(); err != nil {
+	f.Put(Profile{Name: "desk", Host: "b"}) // also when it is replaced, but not the old token and id
+	if err := f.save(); err != nil {
 		t.Fatal(err)
 	}
 	text, _ := os.ReadFile(f.Path())
-	for _, want := range []string{"future = 1", `room = "x"`, deskToken} {
+	for _, want := range []string{"future = 1", `room = "x"`} {
 		if !strings.Contains(string(text), want) {
 			t.Errorf("%s is missing", want)
 		}
+	}
+	if strings.Contains(string(text), deskToken) || strings.Contains(string(text), "0102a3040abc") {
+		t.Error("the old token or id is still there")
 	}
 }
 
@@ -184,12 +191,7 @@ func TestSaveThroughLink(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skip(err)
 	}
-	f, err := Load(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = f.Delete("desk")
-	if err := f.Save(); err != nil {
+	if _, err := Change(link, func(f *File) error { return f.Delete("desk") }); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -197,6 +199,54 @@ func TestSaveThroughLink(t *testing.T) {
 	}
 	if text, _ := os.ReadFile(target); strings.Contains(string(text), deskToken) {
 		t.Error("the file behind it was not changed")
+	}
+}
+
+func TestChange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new", "config.toml")
+	stale, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each reads the file again, so none is lost.
+	var all sync.WaitGroup
+	for i := range 20 {
+		all.Go(func() {
+			if _, err := Change(path, func(f *File) error { f.Put(Profile{Name: strconv.Itoa(i), Host: "a"}); return nil }); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	all.Wait()
+	f, err := Load(path)
+	if err != nil || len(f.Names()) != 20 || len(stale.Names()) != 0 {
+		t.Errorf("got %v, %v", f.Names(), err)
+	}
+
+	failed := errors.New("no")
+	if _, err := Change(path, func(f *File) error { _ = f.Delete("1"); return failed }); !errors.Is(err, failed) {
+		t.Errorf("got %v", err)
+	}
+	if f, _ = Load(path); len(f.Names()) != 20 {
+		t.Error("a failed change was written")
+	}
+}
+
+func TestChangeWaitsForTheLock(t *testing.T) {
+	path := write(t, example)
+	unlock, err := lock(path + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := lockTimeout
+	lockTimeout = 50 * time.Millisecond
+	defer func() { lockTimeout = before }()
+	if _, err := Change(path, func(*File) error { t.Error("it ran"); return nil }); err == nil {
+		t.Error("no error")
+	}
+	unlock()
+	if _, err := Change(path, func(*File) error { return nil }); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -212,7 +262,7 @@ func TestExposed(t *testing.T) {
 	if err != nil || !f.Exposed {
 		t.Fatalf("not noticed: %v", err)
 	}
-	if err := f.Save(); err != nil {
+	if err := f.save(); err != nil {
 		t.Fatal(err)
 	}
 	if f, err = Load(path); err != nil || f.Exposed {

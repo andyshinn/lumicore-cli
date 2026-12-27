@@ -78,7 +78,8 @@ func run(ctx context.Context, args []string, env Env, out *output.Output) error 
 	}
 	for _, flag := range command.Flags() {
 		// From a script with an empty variable. Going on would use another device than the one meant.
-		if flag.Set && flag.Target.Kind() == reflect.String && flag.Target.String() == "" {
+		value := reflect.Indirect(flag.Target) // some options are pointers
+		if flag.Set && value.Kind() == reflect.String && value.String() == "" {
 			return output.Usage("--%s is empty", flag.Name)
 		}
 	}

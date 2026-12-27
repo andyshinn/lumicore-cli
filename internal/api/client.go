@@ -11,8 +11,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,7 +30,8 @@ const (
 type Options struct {
 	// Token is only sent with requests that have Auth.
 	Token Token
-	// ExpectID is the id that the device must have before it gets the token.
+	// ExpectID is the id that the device must have before it gets the token. It is asked for on the
+	// same connection, each time.
 	ExpectID  string
 	UserAgent string
 	// Log gets a line for each request and answer. The token is never in it.
@@ -37,33 +40,45 @@ type Options struct {
 
 // Client sends requests to one device, one at a time. It can be used by several goroutines.
 type Client struct {
-	host string
-	opts Options
-	http *http.Client
-	wait func(context.Context, time.Duration) error
+	host  string
+	opts  Options
+	plain *http.Transport // for everything but the token with ExpectID
+	wait  func(context.Context, time.Duration) error
 
-	mu       sync.Mutex
-	verified bool // the device at the address has ExpectID
+	mu sync.Mutex
 }
 
 // New makes a client for a host from ParseHost.
 func New(host string, opts Options) *Client {
-	return &Client{
-		host: host,
-		opts: opts,
-		http: &http.Client{
-			Transport: &http.Transport{
-				Proxy:                  nil, // it would see the token
-				DialContext:            dial,
-				MaxConnsPerHost:        1,
-				DisableCompression:     true,
-				MaxResponseHeaderBytes: 64 << 10,
-			},
-			// Following one could send the token somewhere else.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-		wait: wait,
+	return &Client{host: host, opts: opts, plain: newTransport(dial), wait: wait}
+}
+
+type dialFunc func(ctx context.Context, network, address string) (net.Conn, error)
+
+// The transports are used without an http.Client, so nothing here can follow a redirect.
+func newTransport(dial dialFunc) *http.Transport {
+	return &http.Transport{
+		Proxy:                  nil, // it would see the token
+		DialContext:            dial,
+		MaxConnsPerHost:        1,
+		DisableCompression:     true,
+		MaxResponseHeaderBytes: 64 << 10,
 	}
+}
+
+// errNotSent is the error of oneConnection for a request that would have needed a second one.
+var errNotSent = errors.New("it was closed before the token was sent")
+
+// oneConnection makes a transport that connects once and never again. What the device on it says about
+// itself is therefore true for all requests of the transport, also if Go silently repeats one.
+func oneConnection() *http.Transport {
+	var used atomic.Bool
+	return newTransport(func(ctx context.Context, network, address string) (net.Conn, error) {
+		if used.Swap(true) {
+			return nil, errNotSent
+		}
+		return dial(ctx, network, address)
+	})
 }
 
 // Host is the address of the device.
@@ -93,7 +108,7 @@ type Response struct {
 }
 
 // Do sends a request and reads the whole answer. If the device is busy it tries again, and also if
-// the connection breaks while reading. The errors are ErrNoToken, those of errors.go and that of ctx.
+// the connection breaks and nothing can have changed. The errors are ErrNoToken, those of errors.go and that of ctx.
 func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 	if req.Auth && c.opts.Token == "" {
 		return nil, ErrNoToken
@@ -102,7 +117,7 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 	defer c.mu.Unlock()
 	for try := 0; ; try++ {
 		answer, err := c.try(ctx, req)
-		if err == nil || try == maxRetries || !canRetry(req, err) {
+		if err == nil || try == maxRetries || !canRetry(err) {
 			return answer, err
 		}
 		pause := firstWait << try
@@ -113,39 +128,39 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 	}
 }
 
-func canRetry(req Request, err error) bool {
+func canRetry(err error) bool {
 	var refused *Error
 	if errors.As(err, &refused) {
 		return refused.Status == http.StatusServiceUnavailable && refused.Code == "busy"
 	}
 	var network *NetworkError
-	return errors.As(err, &network) && req.reads() && network.Connected && !network.Timeout
+	return errors.As(err, &network) && network.Connected && !network.Unsure && !network.Timeout
 }
 
 func (c *Client) try(ctx context.Context, req Request) (*Response, error) {
-	if req.Auth && c.opts.ExpectID != "" && !c.verified {
-		answer, err := c.send(ctx, Request{Method: http.MethodGet, Path: infoPath})
-		if err != nil {
-			return nil, err
-		}
-		info, err := decodeInfo(c, answer)
-		if err != nil {
-			return nil, err
-		}
-		if !strings.EqualFold(info.Value.ID, c.opts.ExpectID) {
-			return nil, &WrongDeviceError{Host: c.host, Want: c.opts.ExpectID, Got: info.Value.ID}
-		}
-		c.verified = true
+	if !req.Auth || c.opts.ExpectID == "" {
+		return c.send(ctx, c.plain, req)
 	}
-	answer, err := c.send(ctx, req)
-	var network *NetworkError
-	if errors.As(err, &network) {
-		c.verified = false // it may have another address when it is back
+	// Another device can be at the address with each new connection. So the token only goes over a
+	// connection on which the device has just told its id.
+	c.plain.CloseIdleConnections() // the device has few sockets
+	checked := oneConnection()
+	defer checked.CloseIdleConnections()
+	answer, err := c.send(ctx, checked, Request{Method: http.MethodGet, Path: infoPath})
+	if err != nil {
+		return nil, err
 	}
-	return answer, err
+	info, err := decodeInfo(c, answer)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(info.Value.ID, c.opts.ExpectID) {
+		return nil, &WrongDeviceError{Host: c.host, Want: c.opts.ExpectID, Got: info.Value.ID}
+	}
+	return c.send(ctx, checked, req)
 }
 
-func (c *Client) send(ctx context.Context, req Request) (*Response, error) {
+func (c *Client) send(ctx context.Context, transport *http.Transport, req Request) (*Response, error) {
 	timeout := req.Timeout
 	if timeout == 0 {
 		timeout = defaultTimeout
@@ -176,7 +191,7 @@ func (c *Client) send(ctx context.Context, req Request) (*Response, error) {
 	c.log("> %s %s (%d bytes%s)", req.Method, out.URL, len(req.Body), note)
 
 	start := time.Now()
-	in, err := c.http.Do(out)
+	in, err := transport.RoundTrip(out)
 	if err != nil {
 		return nil, c.networkError(ctx, req, err, timeout, !isDialError(err))
 	}
@@ -226,25 +241,28 @@ func (c *Client) networkError(ctx context.Context, req Request, err error, timeo
 	if ctx.Err() != nil {
 		return ctx.Err() // the caller has given up
 	}
-	result := &NetworkError{Host: c.host, Err: err, Connected: connected, Unsure: connected && !req.reads()}
+	result := &NetworkError{Host: c.host, Connected: connected, Unsure: connected && !req.reads()}
+	text := err.Error()
 	var network net.Error
-	var inURL *url.Error
 	var op *net.OpError
 	switch {
+	case errors.Is(err, errNotSent):
+		result.Connected, result.Unsure = true, false
+		text = errNotSent.Error()
 	case errors.As(err, &network) && network.Timeout():
 		result.Timeout = true
 		if !connected {
 			timeout = min(timeout, dialTimeout)
 		}
-		result.Err = fmt.Errorf("no answer within %v", timeout)
+		text = fmt.Sprintf("no answer within %v", timeout)
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-		result.Err = errors.New("it was closed before the end of the answer")
+		text = "it was closed before the end of the answer"
 	case errors.As(err, &op) && op.Err != nil:
-		result.Err = op.Err // the rest repeats the address
-	case errors.As(err, &inURL):
-		result.Err = inURL.Err
+		text = op.Err.Error() // the rest repeats the address
 	}
-	c.log("< %v", result.Err)
+	// Go's errors can quote the answer, and that can have the token in it. So only the text is kept.
+	result.Reason = c.redact(text)
+	c.log("< %s", result.Reason)
 	return result
 }
 
@@ -264,7 +282,9 @@ func (c *Client) redact(text string) string {
 	if c.opts.Token == "" {
 		return text
 	}
-	return strings.ReplaceAll(text, string(c.opts.Token), hidden)
+	token := string(c.opts.Token)
+	quoted := strings.Trim(strconv.Quote(token), `"`) // as %q in an error of Go writes it
+	return strings.NewReplacer(token, hidden, quoted, hidden).Replace(text)
 }
 
 func wait(ctx context.Context, pause time.Duration) error {

@@ -34,7 +34,8 @@ LUMICORE_TEST_HOST=<address> go test -count=1 ./internal/apitest    # is the fak
 ## Add a command
 
 1. **`internal/api/<group>.go`**: types with the device's field names, and a method on `Client` that returns `Result[T]`.
-   Use `get` and `sendJSON`, or `c.Do` for other bodies. `Path("presets", name)` encodes names. Set `Auth: true` if the
+   A field is required in the answer unless it is
+   a pointer or has `omitempty`. Use `get` and `sendJSON`, or `c.Do` for other bodies. `Path("presets", name)` encodes names. Set `Auth: true` if the
    firmware wants the token: `Do` then checks the device's `id` first. Retries, redirects and errors are done there too.
 2. **`internal/apitest/<group>.go`**: a function that returns its routes, added to `New`, and the state as a field of `Device` below the
    comment of your milestone. `route.auth` checks the token, `route.limit` the size. Read bodies with `parseObject` and
@@ -62,7 +63,7 @@ LUMICORE_TEST_HOST=<address> go test -count=1 ./internal/apitest    # is the fak
 - `Text` and the messages escape what they get, so pass texts of the device as they are. Never write to stdout or stderr around `output`.
 - Return errors as they are; `internal/cli/errors.go` gives them their exit code. Use `output.Usage` for wrong usage, and
   `&output.Error{...}` if the command knows better. Codes and exit codes are an interface.
-- `app.Confirm` before deleting something.
+- `app.Confirm` before deleting something. Change the config file only with `app.ChangeProfiles`, after all questions and requests.
 - Let the device check values. Only check here what the device cannot, and never have a list of effects or their parameters.
 - **The token** has the type `api.Token`, which prints as `[hidden]`. Never put `string(token)` into a message, and never ask for it
   with a flag. `session.run` in the tests fails if a command shows it. The token of a real board never goes into files of the

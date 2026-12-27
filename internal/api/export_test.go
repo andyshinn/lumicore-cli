@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"net/http"
 	"time"
 )
 
@@ -12,4 +11,4 @@ func NoWait(c *Client) {
 }
 
 // UsesProxy tells whether the client would look for a proxy.
-func UsesProxy(c *Client) bool { return c.http.Transport.(*http.Transport).Proxy != nil }
+func UsesProxy(c *Client) bool { return c.plain.Proxy != nil || oneConnection().Proxy != nil }

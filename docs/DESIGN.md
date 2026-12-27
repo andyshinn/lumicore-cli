@@ -139,6 +139,8 @@ The **token** comes from `--token-file <path>` (`-` is stdin), then `LUMICORE_TO
   token in its own code, and does not use `kong.Configuration` for them.
 - `LUMICORE_TOKEN` is used with any host, also that of a profile, because the user has set it for this command.
 - Saving the file keeps fields that the CLI does not know, but not comments. An error in the file is reported with its line, never with its text.
+- A change locks `config.toml.lock`, reads the file again and writes it. If the profile itself was changed since the user was asked, the
+  command fails with `profile_changed`.
 - The file is written atomically with mode 0600. The CLI warns if others can read it. `$XDG_CONFIG_HOME` is followed on
   macOS too, and Windows uses `%AppData%`.
 - `profile add` asks for the token, or takes `--token-file`, and checks it with `GET /auth`. It also stores the device's `id`.
@@ -147,7 +149,8 @@ The **token** comes from `--token-file <path>` (`-` is stdin), then `LUMICORE_TO
   - Without a terminal and `--token-file` it stores a profile without a token. If the device cannot be reached or refuses the token, nothing is stored.
   - It does not make the new profile the default, also not the first one (D6). It prints the command for that.
 - If a profile has an `id`, commands with the token first compare it with `GET /info`. An address can move to another
-  device, which must not get the token. This also applies to a token from `--token-file` or `LUMICORE_TOKEN`, and again after a connection broke.
+  device, which must not get the token. This also applies to a token from `--token-file` or `LUMICORE_TOKEN`.
+  The token only goes over a connection on which the device has just told its `id`, so each request with it has a `GET /info` before it.
 - `401` never deletes a stored token.
 - The API is plain HTTP, so a sniffer on the network can read the token. `profile add` says so.
 
@@ -164,6 +167,7 @@ One package, `internal/api`, is the only code that speaks HTTP to a device.
 - `busy` (503) means that nothing changed, so it is tried again up to 3 times. Broken connections are retried for reads only.
 - Redirects are refused and `HTTP_PROXY` is ignored, so that the token cannot be sent elsewhere.
 - If a connection breaks during a change, the error says that the change may have been made.
+- An answer without the fields that the CLI needs is an error, `bad_answer`, and not a result with zeros.
 - `--debug` logs requests to stderr, without the token.
 - Lists are sent in parts. A body that breaks off is an error, never a shorter list.
 
@@ -332,7 +336,7 @@ A tag `v<version>` runs GoReleaser. CLI versions are independent of firmware ver
   script does not set it. A file downloaded with a browser is blocked at first, which the README explains.
 - The install script checks the SHA-256 and installs to `~/.local/bin` without `sudo`, unless told otherwise.
 - The container is for network commands. mDNS and USB do not work in it without extra options.
-- `lumicore version` also shows the firmware of the device if a host is set. If that does not answer, it is only a warning. The oldest supported firmware is the first
+- `lumicore version` also shows the firmware of the device if a host is set. If that does not answer, it is only a warning. A wrong choice of the device is an error. The oldest supported firmware is the first
   release. If an endpoint is missing, the error names the firmware version instead of showing a bare 404.
 
 ---

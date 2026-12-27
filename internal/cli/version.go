@@ -25,23 +25,28 @@ func (*VersionCmd) Run(app *App) error {
 	result := versionResult{Version: app.env.Version, Platform: runtime.GOOS + "/" + runtime.GOARCH}
 	firmware := ""
 	client, err := app.Client()
-	if err == nil {
+	var choice *profile.Error
+	if errors.As(err, &choice) && choice.Code == "no_host" {
+		err = nil // the version of this program is enough
+	}
+	if err != nil {
+		return err
+	}
+	if client != nil {
 		ctx, cancel := context.WithTimeout(app.Ctx, 5*time.Second)
 		defer cancel()
-		info, infoErr := client.Info(ctx)
-		if err = infoErr; err == nil {
+		info, err := client.Info(ctx)
+		switch {
+		case err == nil:
 			firmware = info.Value.Version
 			result.Device = map[string]string{"host": client.Host(), "id": info.Value.ID, "version": firmware}
-		} else if app.Ctx.Err() == nil && ctx.Err() != nil {
-			err = errors.New(client.Host() + " does not answer")
-		}
-	}
-	var choice *profile.Error
-	if err != nil && (!errors.As(err, &choice) || choice.Code != "no_host") {
-		if app.Ctx.Err() != nil {
+		case app.Ctx.Err() != nil:
 			return err
+		case ctx.Err() != nil:
+			app.Out.Warn("no firmware version: %s does not answer", client.Host())
+		default:
+			app.Out.Warn("no firmware version: %s", explain(err).Message)
 		}
-		app.Out.Warn("no firmware version: %s", explain(err).Message)
 	}
 	return app.Out.Result(result, func(t *output.Text) {
 		t.Line("lumicore %s (%s)", result.Version, result.Platform)

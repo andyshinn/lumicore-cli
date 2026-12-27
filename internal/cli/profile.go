@@ -28,6 +28,18 @@ func describe(known *profile.File, p profile.Profile) profileResult {
 	return profileResult{p.Name, p.Host, p.ID, p.Token != "", p.Name == known.Default()}
 }
 
+// sameProfile fails if a profile is not any more what it was when the user was asked. old is empty if it did
+// not exist.
+func sameProfile(now *profile.File, name string, old profile.Profile) error {
+	if p, _ := now.Get(name); p != old {
+		return &output.Error{
+			Exit: output.ExitError, Code: "profile_changed",
+			Message: "another process has changed this profile meanwhile. Nothing was stored",
+		}
+	}
+	return nil
+}
+
 // ProfileListCmd is "profile list".
 type ProfileListCmd struct{}
 
@@ -92,7 +104,8 @@ func (c *ProfileAddCmd) Run(app *App) error {
 	if err != nil {
 		return err
 	}
-	if old, found := known.Get(c.Name); found {
+	old, found := known.Get(c.Name)
+	if found {
 		if err := app.Confirm("Replace the profile %s of %s and its token?", c.Name, old.Host); err != nil {
 			return err
 		}
@@ -120,8 +133,14 @@ func (c *ProfileAddCmd) Run(app *App) error {
 			return err
 		}
 	}
-	known.Put(p)
-	if err := known.Save(); err != nil {
+	known, err = app.ChangeProfiles(func(now *profile.File) error {
+		if err := sameProfile(now, c.Name, old); err != nil {
+			return err
+		}
+		now.Put(p)
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	if p.Token == "" {
@@ -162,14 +181,8 @@ type ProfileUseCmd struct {
 
 // Run makes the profile the default.
 func (c *ProfileUseCmd) Run(app *App) error {
-	known, err := app.Profiles()
+	known, err := app.ChangeProfiles(func(now *profile.File) error { return now.SetDefault(c.Name) })
 	if err != nil {
-		return err
-	}
-	if err := known.SetDefault(c.Name); err != nil {
-		return err
-	}
-	if err := known.Save(); err != nil {
 		return err
 	}
 	p, _ := known.Get(c.Name)
@@ -189,14 +202,22 @@ func (c *ProfileDeleteCmd) Run(app *App) error {
 	if err != nil {
 		return err
 	}
-	wasDefault := known.Default() == c.Name
-	if err := known.Delete(c.Name); err != nil { // only in the file after Save
+	old, err := known.Find(c.Name)
+	if err != nil {
 		return err
 	}
 	if err := app.Confirm("Delete the profile %s and its token?", c.Name); err != nil {
 		return err
 	}
-	if err := known.Save(); err != nil {
+	wasDefault := false
+	_, err = app.ChangeProfiles(func(now *profile.File) error {
+		if err := sameProfile(now, c.Name, old); err != nil {
+			return err
+		}
+		wasDefault = now.Default() == c.Name
+		return now.Delete(c.Name)
+	})
+	if err != nil {
 		return err
 	}
 	return app.Out.Result(map[string]string{"deleted": c.Name}, func(t *output.Text) {

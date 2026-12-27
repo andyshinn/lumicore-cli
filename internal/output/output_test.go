@@ -191,4 +191,12 @@ func TestProgress(t *testing.T) {
 	if b.err.Len() != 0 {
 		t.Errorf("in a pipe: %q", b.err.String())
 	}
+	s := terminal(&b, "")
+	s.NoColor = true
+	p = New(s, false).Progress("Upload", 200)
+	p.Set(200)
+	p.Done()
+	if b.err.Len() != 0 {
+		t.Errorf("with NO_COLOR: %q", b.err.String())
+	}
 }

@@ -71,13 +71,13 @@ func TestNoToken(t *testing.T) {
 
 func TestIDIsCheckedBeforeTheToken(t *testing.T) {
 	d := apitest.New(t)
-	c := client(d, api.Options{Token: apitest.Token, ExpectID: "0102A3040ABC"})
+	c := client(d, api.Options{Token: apitest.Token, ExpectID: "0102a3040abc"})
 	for range 2 {
 		if err := c.CheckToken(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got, want := paths(d), []string{"GET /info", "GET /auth", "GET /auth"}; !slices.Equal(got, want) {
+	if got, want := paths(d), []string{"GET /info", "GET /auth", "GET /info", "GET /auth"}; !slices.Equal(got, want) {
 		t.Errorf("requests %v, want %v", got, want)
 	}
 
@@ -113,6 +113,92 @@ func TestChangedIDGetsNoToken(t *testing.T) {
 	}
 }
 
+// The device that told its id closes the connection, and another one gets the next.
+func TestTokenStaysOnTheCheckedConnection(t *testing.T) {
+	const info = `"version":"1","firmware":{"build":"b","slot":"s","confirmed":true},"chip":{"model":"m","cores":2},"flash_size":1,` +
+		`"heap":{"free":1,"min_free":1},"uptime_s":1,"network":{"connected":true,"ssid":"s","ip":"i","hostname":"h"},` +
+		`"light":{"fps":1,"render_us":1,"wire_us":1,"max_late_us":1,"estimated_ma":1,"limited":false}}`
+	expected := `{"id":"0102a3040abc",` + info
+	closing := http.Header{"Connection": {"close"}}
+	put := api.Request{Method: http.MethodPut, Path: "/x", Body: []byte("x"), Auth: true}
+	get := api.Request{Method: http.MethodGet, Path: "/auth", Auth: true}
+
+	for _, req := range []api.Request{get, put} {
+		d := apitest.New(t)
+		d.Info.ID = "ffffffffffff" // of the other one
+		d.Next(apitest.Answer(200, closing, expected))
+		_, err := client(d, api.Options{Token: apitest.Token, ExpectID: "0102a3040abc"}).Do(t.Context(), req)
+		var wrong *api.WrongDeviceError
+		if !errors.As(err, &wrong) {
+			t.Errorf("%s: got %v", req.Method, err)
+		}
+		if sentToken(d) {
+			t.Errorf("%s: the token was sent to another device", req.Method)
+		}
+
+		// If it always closes, there is no way to send it.
+		d.Next(slices.Repeat([]apitest.Fault{apitest.Answer(200, closing, expected)}, 4)...)
+		_, err = client(d, api.Options{Token: apitest.Token, ExpectID: "0102a3040abc"}).Do(t.Context(), req)
+		var network *api.NetworkError
+		if !errors.As(err, &network) || network.Unsure {
+			t.Errorf("%s: got %v", req.Method, err)
+		}
+		if sentToken(d) {
+			t.Errorf("%s: the token was sent without a check", req.Method)
+		}
+	}
+
+	// Go itself repeats a GET if a used connection breaks before the answer.
+	d := apitest.New(t)
+	d.Next(apitest.Pass, apitest.Drop)
+	if err := client(d, api.Options{Token: apitest.Token, ExpectID: "0102a3040abc"}).CheckToken(t.Context()); err != nil {
+		t.Error(err)
+	}
+	if got, want := paths(d), []string{"GET /info", "GET /auth", "GET /info", "GET /auth"}; !slices.Equal(got, want) {
+		t.Errorf("requests %v, want %v", got, want)
+	}
+}
+
+func TestOnlyADeviceGetsTheToken(t *testing.T) {
+	for _, id := range []string{"server", "0102A3040ABC", "0102a3040abc0", ""} {
+		d := apitest.New(t)
+		d.Info.ID = id
+		if err := client(d, api.Options{Token: apitest.Token, ExpectID: id}).CheckToken(t.Context()); id != "" && (err == nil || sentToken(d)) {
+			t.Errorf("%q: got %v", id, err)
+		}
+		if _, err := client(d, api.Options{}).Info(t.Context()); err == nil {
+			t.Errorf("%q is accepted", id)
+		}
+	}
+	d := apitest.New(t)
+	d.Next(apitest.Answer(200, nil, "<html>"))
+	var answer *api.AnswerError
+	if err := client(d, api.Options{Token: apitest.Token}).CheckToken(t.Context()); !errors.As(err, &answer) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestIncompleteState(t *testing.T) {
+	const good = `{"on":false,"brightness":0,"target_fps":0,"transitions":{"switch_ms":0,"value_ms":0,"interrupt":"","dither":""},"new":null}`
+	bad := []string{
+		`{}`, `{"on":true}`, strings.Replace(good, `"on":false`, `"on":null`, 1), strings.Replace(good, `"brightness":0,`, "", 1),
+		strings.Replace(good, `"value_ms":0,`, "", 1), strings.Replace(good, `"switch_ms":0`, `"switch_ms":"0"`, 1),
+	}
+	on := true
+	for _, body := range append(bad, good) {
+		d := apitest.New(t)
+		d.Next(apitest.Answer(200, nil, body), apitest.Answer(200, nil, body))
+		_, getErr := client(d, api.Options{}).State(t.Context())
+		_, patchErr := client(d, api.Options{}).PatchState(t.Context(), api.StatePatch{On: &on})
+		for _, err := range []error{getErr, patchErr} {
+			var answer *api.AnswerError
+			if errors.As(err, &answer) == (body == good) {
+				t.Errorf("%s: got %v", body, err)
+			}
+		}
+	}
+}
+
 func TestRedirectIsRefused(t *testing.T) {
 	for _, status := range []int{301, 302, 303, 307, 308} {
 		d, other := apitest.New(t), apitest.New(t)
@@ -143,6 +229,20 @@ func TestTokenIsNeverInErrorsOrTheLog(t *testing.T) {
 	err := c.CheckToken(t.Context())
 	if err == nil || strings.Contains(fmt.Sprintf("%v %+v %#v", err, err, err), apitest.Token) {
 		t.Errorf("got %v", err)
+	}
+	// Go quotes these in its errors.
+	for _, raw := range []string{
+		"HTTP/1.1 302 Found\r\nLocation: http://%zz" + apitest.Token + "\r\nContent-Length: 0\r\n\r\n",
+		"HTTP/1.1 " + apitest.Token + "\r\n\r\n",
+		apitest.Token + "\r\n\r\n",
+		"HTTP/1.1 200 OK\r\n" + apitest.Token + "\r\n\r\n",
+		"HTTP/1.1 200 OK\r\nContent-Length: " + apitest.Token + "\r\n\r\n",
+	} {
+		d.Next(slices.Repeat([]apitest.Fault{apitest.Raw(raw)}, 4)...)
+		if err := c.CheckToken(t.Context()); err == nil || strings.Contains(fmt.Sprintf("%v %+v %#v", err, err, err), apitest.Token) {
+			t.Errorf("%q: got %v", raw, err)
+		}
+		d.Update(func(d *apitest.Device) { d.ClearFaults() })
 	}
 	d.Stop()
 	if err := c.CheckToken(t.Context()); err == nil || strings.Contains(err.Error(), apitest.Token) {
@@ -262,7 +362,7 @@ func TestAnswerOfSomethingElse(t *testing.T) {
 
 func TestUnknownFieldsAreKept(t *testing.T) {
 	d := apitest.New(t)
-	d.Next(apitest.Answer(200, nil, `{"on":true,"new":[1.50]}`))
+	d.Next(apitest.Answer(200, nil, `{"on":true,"brightness":1,"target_fps":1,"transitions":{"switch_ms":1,"value_ms":1,"interrupt":"cut","dither":"off"},"new":[1.50]}`))
 	state, err := client(d, api.Options{}).State(t.Context())
 	if err != nil || !strings.Contains(string(state.Raw), `"new":[1.50]`) {
 		t.Errorf("got %s, %v", state.Raw, err)

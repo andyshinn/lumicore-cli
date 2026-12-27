@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
@@ -25,7 +26,10 @@ type Profile struct {
 	ID    string    // of the device, empty if not known
 }
 
-// File is the config file. Change it and call Save.
+// How long to wait for another process. It only writes a small file.
+var lockTimeout = 5 * time.Second
+
+// File is the config file as it was read. Only Change writes it.
 type File struct {
 	path string
 	// All of the file, so that saving keeps what a newer version of the CLI wrote.
@@ -145,8 +149,17 @@ func (f *File) Get(name string) (Profile, bool) {
 	if !found {
 		return Profile{}, false
 	}
-	host, _ := api.ParseHost(text(fields, "host")) // checked by Load and Put
+	host, _ := api.ParseHost(text(fields, "host")) // checked by Load
 	return Profile{Name: name, Host: host, Token: api.Token(text(fields, "token")), ID: text(fields, "id")}, true
+}
+
+// Find is Get with an error for a profile that does not exist.
+func (f *File) Find(name string) (Profile, error) {
+	p, found := f.Get(name)
+	if !found {
+		return p, f.unknown(name)
+	}
+	return p, nil
 }
 
 var nameFormat = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -162,25 +175,29 @@ func CheckName(name string) error {
 	return nil
 }
 
-// Put adds a profile, or replaces the one with its name.
+// Put adds a profile, or replaces the one with its name. Fields that the CLI does not know stay.
 func (f *File) Put(p Profile) {
-	fields := map[string]any{"host": p.Host}
-	if p.Token != "" {
-		fields["token"] = string(p.Token)
-	}
-	if p.ID != "" {
-		fields["id"] = p.ID
-	}
 	if f.profiles() == nil {
 		f.all["profiles"] = map[string]any{}
 	}
-	f.profiles()[p.Name] = fields
+	fields, found := f.profiles()[p.Name].(map[string]any)
+	if !found {
+		fields = map[string]any{}
+		f.profiles()[p.Name] = fields
+	}
+	for key, value := range map[string]string{"host": p.Host, "token": string(p.Token), "id": p.ID} {
+		if value == "" {
+			delete(fields, key)
+		} else {
+			fields[key] = value
+		}
+	}
 }
 
 // SetDefault makes a profile the default.
 func (f *File) SetDefault(name string) error {
-	if _, found := f.Get(name); !found {
-		return f.unknown(name)
+	if _, err := f.Find(name); err != nil {
+		return err
 	}
 	f.all["default"] = name
 	return nil
@@ -188,8 +205,8 @@ func (f *File) SetDefault(name string) error {
 
 // Delete removes a profile. If it was the default, there is none afterwards.
 func (f *File) Delete(name string) error {
-	if _, found := f.Get(name); !found {
-		return f.unknown(name)
+	if _, err := f.Find(name); err != nil {
+		return err
 	}
 	delete(f.profiles(), name)
 	if f.Default() == name {
@@ -198,20 +215,60 @@ func (f *File) Delete(name string) error {
 	return nil
 }
 
-// Save replaces the file in one step, readable by its owner only. Comments in it are lost.
-func (f *File) Save() error {
-	path := f.path
+// Change reads the file, lets change edit it, and writes it, while no other process can do the same. If
+// change fails, nothing is written. Ask questions and the device before, because others wait.
+func Change(path string, change func(*File) error) (*File, error) {
 	if target, err := filepath.EvalSymlinks(path); err == nil {
 		path = target // keep the link that people have for their dotfiles
 	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	unlock, err := lock(path + ".lock")
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	f, err := Load(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := change(f); err != nil {
+		return nil, err
+	}
+	return f, f.save()
+}
+
+// lock waits for the lock on a file, which is made if needed. The file stays: deleting it could give two
+// processes a lock each. The system frees the lock if the process ends.
+func lock(path string) (unlock func(), err error) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for end := time.Now().Add(lockTimeout); ; time.Sleep(20 * time.Millisecond) {
+		locked, err := tryLock(file)
+		if locked {
+			return func() { _ = file.Close() }, nil // this frees it
+		}
+		if err == nil && time.Now().After(end) {
+			err = errors.New("another process is changing the file")
+		}
+		if err != nil {
+			_ = file.Close()
+			return nil, fmt.Errorf("cannot lock %s: %w", path, err)
+		}
+	}
+}
+
+// save replaces the file in one step, readable by its owner only. Comments in it are lost.
+func (f *File) save() error {
+	path := f.path
 	data, err := toml.Marshal(f.all)
 	if err != nil {
 		return errors.New("the config file could not be written as TOML") // the cause could have a value in it
 	}
 	folder := filepath.Dir(path)
-	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return err
-	}
 	temporary, err := os.CreateTemp(folder, ".config-*.toml") // with mode 0600
 	if err != nil {
 		return err

@@ -3,9 +3,13 @@ package api
 import (
 	"context"
 	"net/http"
+	"regexp"
 )
 
 const infoPath = "/info"
+
+// §6.1 of the firmware's design.
+var idFormat = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
 // Info is the answer of GET /info.
 type Info struct {
@@ -53,14 +57,17 @@ func (c *Client) Info(ctx context.Context) (Result[Info], error) {
 
 func decodeInfo(c *Client, answer *Response) (Result[Info], error) {
 	info, err := decode[Info](c, answer)
-	if err == nil && info.Value.ID == "" {
-		err = &AnswerError{Code: "bad_answer", Host: c.host, Text: "sent no id. Is it a Lumicore device?"}
+	if err == nil && !idFormat.MatchString(info.Value.ID) {
+		err = &AnswerError{Code: "bad_answer", Host: c.host, Text: "sent no id of a device. Is it a Lumicore device?"}
 	}
 	return info, err
 }
 
 // CheckToken asks the device whether the token is right. It changes nothing.
 func (c *Client) CheckToken(ctx context.Context) error {
-	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/auth", Auth: true})
+	answer, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/auth", Auth: true})
+	if err == nil && answer.Status != http.StatusNoContent {
+		return badAnswer(c)
+	}
 	return err
 }

@@ -68,7 +68,8 @@ func TestUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{}, {"nope"}, {"state"}, {"state", "get", "x"}, {"state", "set"}, {"state", "set", "--transition-ms", "1"},
 		{"state", "set", "--power", "maybe"}, {"state", "set", "--power="}, {"state", "set", "--brightness", "256"},
-		{"state", "set", "--brightness", "101%"}, {"state", "set", "--fps", "x"}, {"state", "get", "--host="},
+		{"state", "set", "--brightness", "101%"}, {"state", "set", "--fps", "x"}, {"state", "set", "--dither="}, {"state", "set", "--interrupt", ""},
+		{"version", "--host", "a", "--profile", "b"}, {"state", "get", "--host="},
 		{"state", "get", "--profile", ""}, {"state", "get", "--token-file="}, {"state", "get", "--host", "a", "--profile", "b"},
 	} {
 		on(t, d).fails(output.ExitUsage, "usage", args...)
@@ -222,6 +223,7 @@ func TestVersion(t *testing.T) {
 	newSession(t).golden(nil, "version", "version")
 	d := apitest.New(t)
 	on(t, d).golden(d, "version_device", "version")
+	newSession(t).fails(output.ExitUsage, "unknown_profile", "version", "--profile", "nope")
 	d.Stop()
 	r := on(t, d).must("version")
 	if !strings.Contains(r.out, "lumicore 1.2.3") || !strings.Contains(r.err, "warning: no firmware version") {

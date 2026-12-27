@@ -208,7 +208,7 @@ func (o *Output) readLine(ctx context.Context) (string, error) {
 	}
 }
 
-// Progress shows how far something is. It draws a bar in a terminal, and otherwise nothing.
+// Progress shows how far something is. It draws a bar in a terminal, and nothing otherwise or with NO_COLOR.
 type Progress struct {
 	o     *Output
 	label string
@@ -226,7 +226,7 @@ func (o *Output) Progress(label string, total int64) *Progress {
 
 // Set draws the bar if it has changed.
 func (p *Progress) Set(done int64) {
-	if p.o.json || !p.o.s.ErrTerminal || p.total <= 0 {
+	if p.o.json || !p.o.s.ErrTerminal || p.o.s.NoColor || p.total <= 0 {
 		return
 	}
 	percent := int(min(max(done, 0), p.total) * 100 / p.total)

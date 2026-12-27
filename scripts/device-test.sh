@@ -8,8 +8,12 @@ set -uo pipefail
 host=${1:?usage: scripts/device-test.sh <address>}
 lumicore=${LUMICORE_BIN:-$(dirname "$0")/../lumicore}
 token=${LUMICORE_TOKEN:-}
+declare +x token  # not for the programs that this starts
 unset LUMICORE_TOKEN LUMICORE_PROFILE LUMICORE_JSON
-tmp=$(mktemp -d)
+tmp=$(mktemp -d) && [[ $tmp == /* && -d $tmp ]] || {
+    echo "no temporary folder, and the config file of the user must not be used" >&2
+    exit 1
+}
 export XDG_CONFIG_HOME=$tmp AppData=$tmp LUMICORE_HOST=$host
 failed=0
 state=  # to put back
@@ -19,11 +23,11 @@ restore() {
     if [[ -n $state ]]; then
         # Not with the CLI, which could be what is broken.
         curl -sf -m 15 --retry 3 -o /dev/null -X PATCH --data-binary "$state" "http://$host/api/v1/state" ||
-            echo "FAIL  the state was not put back: $state" >&2
+            { echo "FAIL  the state was not put back: $state" >&2; status=1; }
     fi
     rm -rf "$tmp"
 }
-trap 'trap "" INT TERM HUP; restore' EXIT
+trap 'status=$?; trap "" INT TERM HUP; restore; exit $status' EXIT
 trap 'exit 130' INT TERM HUP
 
 fail() {
@@ -39,7 +43,8 @@ check() {
     "$lumicore" "$@" --json >"$tmp/out" 2>"$tmp/err" </dev/null
     got=$?
     [[ $want == 0 ]] || from=$tmp/err
-    if [[ -n $token ]] && grep -qF -- "$token" "$tmp/out" "$tmp/err"; then
+    # Not as an argument: others can see those with ps.
+    if [[ -n $token ]] && grep -qF -f <(printf '%s\n' "$token") "$tmp/out" "$tmp/err"; then
         : >"$tmp/out"
         : >"$tmp/err"
         fail "the token is shown: $*"
