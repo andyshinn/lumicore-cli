@@ -223,8 +223,16 @@ func (c *collector) devices(log Log) []Device {
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID), a.Address.Compare(b.Address), cmp.Compare(a.Port, b.Port),
 			cmp.Compare(a.Host, b.Host), cmp.Compare(a.Version, b.Version), cmp.Compare(a.API, b.API))
 	})
-	return slices.CompactFunc(list, func(a, b Device) bool {
-		return a.ID == b.ID && a.Address == b.Address && a.Port == b.Port
+	type place struct {
+		id      string
+		address netip.AddrPort
+	}
+	seen := map[place]bool{}
+	return slices.DeleteFunc(list, func(d Device) bool {
+		at := place{d.ID, netip.AddrPortFrom(d.Address, d.Port)}
+		again := seen[at] // also under another name
+		seen[at] = true
+		return again
 	})
 }
 

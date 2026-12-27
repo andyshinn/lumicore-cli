@@ -109,6 +109,17 @@ func TestSameID(t *testing.T) {
 	}
 }
 
+// A repeater still has the old name of a device, and another device is between the two in the list.
+func TestSameDeviceWithTwoNames(t *testing.T) {
+	c := newCollector()
+	c.add(ip("192.0.2.10"), announce(t, "Shelf", "shelf.local.", "192.0.2.10", "id="+idA))
+	c.add(ip("192.0.2.1"), announce(t, "Desk", "desk.local.", "192.0.2.10", "id="+idA))
+	c.add(ip("192.0.2.11"), announce(t, "Lamp", "lamp.local.", "192.0.2.11", "id="+idB))
+	if got := c.devices(quiet); len(got) != 2 || got[0].Name != "Desk" || got[1].Name != "Lamp" {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestMissingRecordsAreAskedFor(t *testing.T) {
 	c := newCollector()
 	from := ip("192.0.2.10")
@@ -250,8 +261,8 @@ func TestBrowse(t *testing.T) {
 		if q.Response || q.Question[0].Name != service || q.Question[0].Qtype != dns.TypePTR {
 			t.Errorf("asked %v", q)
 		}
-		if n == 0 {
-			return nil // lost
+		if n < 2 {
+			return nil // the first two are lost
 		}
 		refused := announce(t, "Refused", "x.local.", "192.0.2.12", "id="+idB)
 		refused.Rcode = dns.RcodeRefused
@@ -259,7 +270,7 @@ func TestBrowse(t *testing.T) {
 		question.Response = false
 		return []*dns.Msg{refused, question, announce(t, "Desk", "desk.local.", "192.0.2.10", "id="+idA)}
 	})
-	got, err := n.browse(t.Context(), pause+pause/2)
+	got, err := n.browse(t.Context(), Window)
 	if err != nil || len(got) != 1 || got[0].ID != idA {
 		t.Errorf("got %+v, %v", got, err)
 	}
