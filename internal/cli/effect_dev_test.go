@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -35,13 +36,13 @@ func newDev(t *testing.T, asJSON bool, script string) *devTest {
 	dev.s = &devSession{
 		app:     &App{Globals: &Globals{}, Ctx: t.Context(), Out: output.New(streams, asJSON)},
 		client:  api.New(dev.d.Host(), api.Options{Token: apitest.Token}),
-		segment: "0", watch: fileWatch{path: "x.lua"},
+		segment: 0, watch: fileWatch{path: "x.lua"},
 	}
 	var err error
 	if dev.s.text, err = dev.s.watch.read(); err != nil {
 		t.Fatal(err)
 	}
-	before, err := dev.s.client.LiveSegment(t.Context(), "0")
+	before, err := dev.s.client.Segment(t.Context(), 0)
 	dev.check(err)
 	dev.s.light.base = string(before.Raw)
 	dev.check(dev.s.start(t.Context(), dev.now))
@@ -85,7 +86,7 @@ func (dev *devTest) puts() int { return count(dev.d, http.MethodPut, "/segments/
 func (dev *devTest) live() (source string) {
 	dev.d.Update(func(d *apitest.Device) {
 		if d.Live != nil && d.Live.Running {
-			source = d.Live.Source
+			source = d.Live.Script.Source
 		}
 	})
 	return source
@@ -222,8 +223,8 @@ func TestDevFailureOfTheVersionBefore(t *testing.T) {
 
 func TestDevDoesNotTakeTheLightBack(t *testing.T) {
 	for name, change := range map[string]func(*apitest.Device){
-		"an effect":      func(d *apitest.Device) { d.Select("flow") },
-		"another script": func(d *apitest.Device) { d.Live = &apitest.Live{Source: "--", LastPut: d.Now(), Running: true} },
+		"an effect":      func(d *apitest.Device) { d.Select("comets") },
+		"another script": func(d *apitest.Device) { d.RunLive(apitest.Effect{Source: "--"}) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			dev := newDev(t, false, goodScript)
@@ -254,7 +255,7 @@ func TestDevKeepsWithOneTryOnly(t *testing.T) {
 		if r.Method != http.MethodPut {
 			t.Errorf("got %s %s", r.Method, r.Path)
 		}
-		dev.d.Select("flow")
+		dev.d.Select("comets")
 		return apitest.Busy(w, r)
 	})
 	dev.pass(5 * time.Second)
@@ -267,13 +268,13 @@ func TestDevBrokenConnection(t *testing.T) {
 	other := goodScript + "-- 2\n"
 	arrive := func(d *apitest.Device) apitest.Fault {
 		return func(http.ResponseWriter, apitest.Request) bool {
-			d.Live = &apitest.Live{Source: other, LastPut: d.Now(), Running: true}
+			d.RunLive(apitest.Effect{Source: other})
 			panic(http.ErrAbortHandler)
 		}
 	}
 	taken := func(d *apitest.Device) apitest.Fault {
 		return func(http.ResponseWriter, apitest.Request) bool {
-			d.Select("flow")
+			d.Select("comets")
 			panic(http.ErrAbortHandler)
 		}
 	}
@@ -366,7 +367,7 @@ func TestDevGolden(t *testing.T) {
 		dev.save(failingScript)
 		dev.pass(time.Second)
 		dev.save(goodScript)
-		dev.d.Update(func(d *apitest.Device) { d.Select("flow") })
+		dev.d.Update(func(d *apitest.Device) { d.Select("comets") })
 		dev.pass(time.Second)
 		dev.save(goodScript + "--")
 		dev.check(dev.s.end(t.Context(), false))
@@ -412,7 +413,7 @@ func TestDevCtrlC(t *testing.T) {
 			d := apitest.New(t)
 			s := withToken(t, d)
 			writeFile(t, "x.lua", goodScript)
-			before := slices.Clone(d.Scripts)
+			before := slices.Clone(d.Effects)
 			r := s.interrupted(d, when, "effect", "dev", "x.lua", "--json")
 			if r.exit != output.ExitOK || r.err != "" {
 				t.Fatalf("got %+v", r)
@@ -423,7 +424,7 @@ func TestDevCtrlC(t *testing.T) {
 				t.Errorf("%v: got %s", err, r.out)
 			}
 			d.Update(func(d *apitest.Device) {
-				if d.Live != nil || d.Selected != "fire" || !slices.Equal(d.Scripts, before) {
+				if d.Live != nil || d.Segment.Effect != "fire" || !reflect.DeepEqual(d.Effects, before) {
 					t.Error("the device is not as before")
 				}
 			})
@@ -436,7 +437,7 @@ func TestDevCtrlC(t *testing.T) {
 
 func TestDevCtrlCLeavesOthersAlone(t *testing.T) {
 	dev := newDev(t, false, goodScript)
-	dev.d.Update(func(d *apitest.Device) { d.Live = &apitest.Live{Source: "--", LastPut: d.Now(), Running: true} })
+	dev.d.Update(func(d *apitest.Device) { d.RunLive(apitest.Effect{Source: "--"}) })
 	dev.check(dev.s.end(t.Context(), false))
 	if dev.live() != "--" {
 		t.Error("it ended the script of somebody else")
@@ -483,11 +484,11 @@ func busyThen(d *apitest.Device, change func(*apitest.Device)) apitest.Fault {
 }
 
 func nothing(*apitest.Device)        {}
-func selectFlow(d *apitest.Device)   { d.Select("flow") }
+func selectComets(d *apitest.Device) { d.Select("comets") }
 func someoneElses(d *apitest.Device) { startScript("-- theirs")(d) }
 func startScript(source string) func(*apitest.Device) {
 	return func(d *apitest.Device) {
-		d.Live = &apitest.Live{Source: source, LastPut: d.Now(), Running: true}
+		d.RunLive(apitest.Effect{Source: source})
 	}
 }
 
@@ -499,10 +500,10 @@ func TestDevBusyOnSave(t *testing.T) {
 		live   string
 	}{
 		"ours runs":                         {false, nothing, other},
-		"ours runs, then an effect":         {false, selectFlow, ""},
+		"ours runs, then an effect":         {false, selectComets, ""},
 		"ours runs, then another script":    {false, someoneElses, "-- theirs"},
 		"an effect runs":                    {true, nothing, other},
-		"an effect runs, then another":      {true, selectFlow, ""},
+		"an effect runs, then another":      {true, selectComets, ""},
 		"an effect runs, then a new script": {true, someoneElses, "-- theirs"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -592,8 +593,8 @@ func TestDevEndAfterALostAnswer(t *testing.T) {
 	dev.check(dev.s.end(t.Context(), false))
 	dev.check(dev.s.push(t.Context()))
 	dev.d.Update(func(d *apitest.Device) {
-		if d.Live != nil || d.Scripts[len(d.Scripts)-1].Source != other {
-			t.Errorf("live: %v, stored: %q", d.Live, d.Scripts[len(d.Scripts)-1].Source)
+		if d.Live != nil || d.Effects[len(d.Effects)-1].Source != other {
+			t.Errorf("live: %v, stored: %q", d.Live, d.Effects[len(d.Effects)-1].Source)
 		}
 	})
 }

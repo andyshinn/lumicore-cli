@@ -101,7 +101,7 @@ func TestEffectPushRefused(t *testing.T) {
 
 func TestEffectPushReplacesADamagedOne(t *testing.T) {
 	d := apitest.New(t)
-	d.Scripts = append(d.Scripts, apitest.Script{Slug: "x", Damaged: true})
+	d.Effects = append(d.Effects, apitest.Effect{Slug: "x", Damaged: true})
 	s := withToken(t, d)
 	writeFile(t, "x.lua", goodScript)
 	s.must("effect", "push", "x.lua")
@@ -110,7 +110,7 @@ func TestEffectPushReplacesADamagedOne(t *testing.T) {
 func TestEffectPull(t *testing.T) {
 	d := apitest.New(t)
 	source := "-- \ttab\r\n\x1b[31m\xff no end"
-	d.Scripts = append(d.Scripts, apitest.Script{Slug: "raw", Source: source})
+	d.Effects = append(d.Effects, apitest.Effect{Slug: "raw", Source: source})
 	s := withToken(t, d)
 	if r := s.must("effect", "pull", "raw"); r.out != source {
 		t.Errorf("got %q", r.out)
@@ -126,14 +126,14 @@ func TestEffectPull(t *testing.T) {
 		t.Errorf("the file has %q", got)
 	}
 	s.must("effect", "pull", "fire", "-o", "raw.lua", "--yes")
-	if got, _ := os.ReadFile("raw.lua"); string(got) != d.Scripts[0].Source {
+	if got, _ := os.ReadFile("raw.lua"); string(got) != d.Effects[0].Source {
 		t.Errorf("the file has %q", got)
 	}
 }
 
 func TestEffectDelete(t *testing.T) {
 	d := apitest.New(t)
-	d.Scripts = append(d.Scripts, apitest.Script{Slug: "x", Source: goodScript})
+	d.Effects = append(d.Effects, apitest.Effect{Slug: "x", Source: goodScript})
 	s := withToken(t, d)
 	s.fails(output.ExitUsage, "confirmation_needed", "effect", "delete", "x")
 	if len(d.Requests()) != 0 {

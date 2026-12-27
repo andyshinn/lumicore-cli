@@ -1,0 +1,31 @@
+$ lumicore segment set 0 --effect kinds -p speed=-1.50 -p color=#00FF00 -p center=-0.5,1 --transition-ms 0
+Effect  kinds
+
+Parameter  Value
+speed      -1.50
+hold       100
+shape      wave
+color      #00FF00
+center     -0.5,1
+ease       0,0,255,255
+$ lumicore segment set 0 --effect kinds -p speed=-1.50 -p color=#00FF00 -p center=-0.5,1 --transition-ms 0 --json
+{
+  "effect": "kinds",
+  "params": {
+    "speed": -1.50,
+    "hold": 100,
+    "shape": "wave",
+    "color": "#00FF00",
+    "center": [
+      -0.5,
+      1
+    ],
+    "ease": [
+      0,
+      0,
+      255,
+      255
+    ]
+  },
+  "error": null
+}

@@ -1,0 +1,41 @@
+$ lumicore preset list
+Preset           Effect   Transition
+Broken           damaged  default
+Evening          fire     default
+Movie night / 2  fire     700 ms
+$ lumicore preset list --json
+{
+  "presets": [
+    {
+      "name": "Movie night / 2",
+      "transition_ms": 700,
+      "segments": [
+        {
+          "effect": "fire",
+          "params": {
+            "cooling": 30,
+            "extra": 1.50
+          }
+        }
+      ]
+    },
+    {
+      "name": "Evening",
+      "transition_ms": null,
+      "segments": [
+        {
+          "effect": "fire",
+          "params": {
+            "cooling": 30,
+            "extra": 1.50
+          }
+        }
+      ]
+    },
+    {
+      "name": "Broken",
+      "transition_ms": null,
+      "segments": null
+    }
+  ]
+}

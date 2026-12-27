@@ -1,0 +1,9 @@
+$ lumicore palette show nope
+--- stderr
+error: there is no palette nope
+See: lumicore palette list
+--- exit code 5
+$ lumicore palette show nope --json
+--- stderr
+{"error":{"code":"not_found","message":"there is no palette nope"}}
+--- exit code 5

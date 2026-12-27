@@ -1,0 +1,19 @@
+$ lumicore segment get 0
+Effect  fire
+
+Parameter  Value
+cooling    55
+sparking   120
+palette    heat
+reverse    false
+$ lumicore segment get 0 --json
+{
+  "effect": "fire",
+  "params": {
+    "cooling": 55,
+    "sparking": 120,
+    "palette": "heat",
+    "reverse": false
+  },
+  "error": null
+}

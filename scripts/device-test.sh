@@ -15,12 +15,23 @@ tmp=$(mktemp -d) && [[ $tmp == /* && -d $tmp ]] || {
     exit 1
 }
 export XDG_CONFIG_HOME=$tmp AppData=$tmp LUMICORE_HOST=$host
-# No proxy and no config of curl: either could get the token, or send requests to something else.
-curl() { command curl -q --noproxy '*' "$@"; }
+# request <path> [arguments of curl]: not with the CLI, which could be what is broken. No proxy and no
+# config of curl: either could get the token, or send requests to something else.
+request() { curl -q --noproxy '*' -sf -m 15 "http://$host/api/v1/$1" "${@:2}"; }
 failed=0
-state=  # to put back
-slug=   # to delete. Only set once it is known that nobody has it
-dev=    # effect dev in the background
+state=    # to put back
+segment=  # the same
+timing=   # the same, for the effect "fire"
+light=    # palette and start of the presets to delete. Only set once it is known that nobody has it
+slug=     # effect to delete, the same
+dev=      # effect dev in the background
+
+# shellcheck disable=SC2329  # restore calls it
+put_back() {  # <path> <JSON>
+    request "$1" --retry 3 -o /dev/null -X PATCH --data-binary "$2" && return
+    echo "FAIL  not put back: $1 $2" >&2
+    status=1
+}
 
 # shellcheck disable=SC2329  # the trap calls it
 restore() {
@@ -30,21 +41,19 @@ restore() {
         kill -KILL "$dev" 2>/dev/null
         wait "$dev" 2>/dev/null
     fi
-    if [[ -n $state ]]; then
-        # Not with the CLI, which could be what is broken.
-        curl -sf -m 15 --retry 3 -o /dev/null -X PATCH --data-binary "$state" "http://$host/api/v1/state" ||
-            { echo "FAIL  the state was not put back: $state" >&2; status=1; }
-    fi
     if [[ -n $slug ]]; then
-        with_token DELETE "effects/$slug"
+        request "effects/$slug" --retry 3 -o /dev/null -X DELETE \
+            -K <(printf 'header = "Authorization: Bearer %s"\n' "$token")
     fi
+    if [[ -n $light ]]; then
+        for name in "palettes/$light" "presets/$light%2F" "presets/$light%2F%20%C3%A4"; do
+            request "$name" --retry 3 -o /dev/null -X DELETE
+        done
+    fi
+    [[ -z $timing ]] || put_back effects/fire "$timing"
+    [[ -z $segment ]] || put_back segments/0 "$segment"
+    [[ -z $state ]] || put_back state "$state"
     rm -rf "$tmp"
-}
-
-# shellcheck disable=SC2329
-with_token() {
-    curl -s -m 15 --retry 3 -o /dev/null -X "$1" "http://$host/api/v1/$2" \
-        -K <(printf 'header = "Authorization: Bearer %s"\n' "$token")
 }
 trap 'status=$?; trap "" INT TERM HUP; restore; exit $status' EXIT
 trap 'exit 130' INT TERM HUP
@@ -74,9 +83,30 @@ check() {
     fi
 }
 
+# same <got> <want> <what it shows>
+same() {
+    if [[ $1 == "$2" ]]; then
+        printf 'ok    %s\n' "$3"
+    else
+        : >"$tmp/out"
+        : >"$tmp/err"
+        fail "not $3: got $1, want $2"
+    fi
+}
+
+# list <effects, palettes or presets>: what is stored, sorted. Fails if that is not known.
+list() { request "$1" | jq -ceS ".$1 | sort_by(.slug // .name)"; }
+
+# new_name <lists>: a name that is in none of them
+new_name() {
+    local name=cli-test-$RANDOM
+    while [[ $1 == *"$name"* ]]; do name=cli-test-$RANDOM; done
+    echo "$name"
+}
+
 # --- state (C0)
 
-if ! original=$(curl -sf -m 15 "http://$host/api/v1/state") || ! jq -e 'has("brightness")' <<<"$original" >/dev/null; then
+if ! original=$(request state) || ! jq -e 'has("brightness")' <<<"$original" >/dev/null; then
     echo "no answer from $host" >&2
     exit 1
 fi
@@ -96,6 +126,80 @@ check 5 '.error | .code == "out_of_range" and .key == "target_fps"' state set --
 check 5 '.error | .code == "invalid_value" and .key == "transitions.dither"' state set --power off --dither nope
 check 0 '.on' state get  # the refused ones changed nothing
 check 2 '.error.code == "usage"' state set
+
+# --- light (C1)
+
+original=$(request segments/0)
+timing=$(request effects/fire | jq -ce '{transition_ms: .saved_transition_ms}')
+segment=$(jq -ce 'select(.effect != null) | {effect, params}' <<<"$original")
+if [[ -z $timing || -z $segment ]]; then
+    segment='' timing=''
+    echo "segment 0 cannot be put back later: $original" >&2
+    exit 1
+fi
+presets='[]'
+has_presets=1
+if [[ $(request presets -o /dev/null -w '%{http_code}') == 404 ]]; then
+    has_presets=
+elif ! presets=$(list presets); then
+    echo "cannot read the presets" >&2
+    exit 1
+fi
+if ! palettes=$(list palettes); then
+    echo "cannot read the palettes" >&2
+    exit 1
+fi
+light=$(new_name "$palettes$presets")
+check 0 ". == $original" segment get 0
+check 5 '.error.code == "not_found"' segment get 1
+
+check 0 '.effects | map(.slug) | contains(["fire", "comets"])' effect list
+check 0 '.schema.properties.cooling.default == 55' effect show fire
+check 5 '.error.code == "not_found"' effect show nope
+check 0 '. == {slug: "fire", saved_transition_ms: 150}' effect timing fire 150
+check 0 '.saved_transition_ms == 150' effect show fire
+check 0 '.saved_transition_ms == null' effect timing fire default
+
+check 0 '.effect == "comets" and .params.count == 5 and .params.bounce and .params.palette == "ocean"' \
+    segment set 0 --effect comets -p count=5 -p bounce=true -p palette=ocean --transition-ms 0
+check 0 '.params | .count == 2 and .bounce and .palette == "ocean"' segment set 0 -p count=2
+check 2 '.error | .code == "unknown_key" and .key == "params.cooling"' segment set 0 -p cooling=30
+check 2 '.error | .code == "invalid_type" and .key == "params.count"' segment set 0 -p count=many
+check 5 '.error | .code == "out_of_range" and .key == "params.count"' segment set 0 -p count=1000
+check 5 '.error.code == "unknown_effect"' segment set 0 --effect nope
+check 0 '.params | .count == 2 and .bounce' segment get 0  # the refused ones changed nothing
+
+if [[ -z $has_presets ]]; then
+    echo "skip  presets: the firmware has none"
+else
+    check 0 '.transition_ms == 200 and .segments[0].effect == "comets"' preset save "$light/" --transition-ms 200 --yes
+    check 0 '.effect == "fire"' segment set 0 --effect fire --transition-ms 0
+    check 0 '.segments[0] | .effect == "comets" and .params.count == 2 and .params.bounce' preset apply "$light/" --transition-ms 0
+    check 2 '.error.code == "confirmation_needed"' preset save "$light/"
+    check 0 '.name == "'"$light"'/ \u00e4" and .transition_ms == 200' preset rename "$light/" "$light/ "$'a\xcc\x88'
+    check 0 '.presets | map(.name) | index("'"$light"'/ \u00e4") != null and index("'"$light"'/") == null' preset list
+    check 5 '.error.code == "not_found"' preset apply "$light/"
+    check 0 '.deleted == "'"$light"'/ \u00e4"' preset delete "$light/ "$'a\xcc\x88' --yes
+fi
+check 0 '.params | .count == 3 and (.bounce | not) and .palette == "neon"' segment set 0 --reset
+
+check 0 '.palettes | map(.slug) | contains(["heat"])' palette list
+check 0 '.stops | length == 4' palette show heat
+check 0 '.file' palette pull heat --output "$tmp/$light.json"
+check 0 '.slug == "'"$light"'" and (.builtin | not) and .name == "Heat"' palette push "$tmp/$light.json"
+check 0 '.params.palette == "'"$light"'"' segment set 0 -p palette="$light"
+check 5 '.error.code == "builtin"' palette push "$tmp/$light.json" --slug heat
+check 0 '.deleted == "'"$light"'"' palette delete "$light" --yes
+check 0 '.params.palette == "neon"' segment get 0
+
+check 0 '.relays | type == "array"' relay list
+check 5 '.error.code == "not_found"' relay set 99 on
+follows=$(jq '.relays | map(.mode) | index("light") // empty' < <("$lumicore" relay list --json))
+if [[ -n $follows ]]; then
+    check 5 '.error.code == "follows_light"' relay set "$follows" on
+else
+    echo "skip  a relay that follows the light: there is none"
+fi
 
 # --- discovery (C5)
 
@@ -124,24 +228,13 @@ check 0 '.deleted == "test"' profile delete test --yes
 # --- effect files and effect dev (C2)
 
 export LUMICORE_HOST=$host
-effects() { curl -sf -m 15 "http://$host/api/v1/effects" | jq -cS '.effects | sort_by(.slug)'; }
-selected() { curl -sf -m 15 "http://$host/api/v1/segments/0" | jq -cS .; }
-no_script=cli-device-test-none
+no_script=cli-test-none
 check 0 '.slug == "fire" and (.source | contains("effect"))' effect pull fire
 check 0 '.file != null' effect pull fire --output "$tmp/fire.lua"
 check 0 '.hash != null' effect pull fire --output "$tmp/fire.lua"
 check 5 '.error.code == "not_found"' effect pull $no_script
 check 4 '.error.code == "no_token"' effect push "$tmp/fire.lua"
 check 2 '.error.code == "confirmation_needed"' effect delete $no_script --token-file <(printf 'x')
-
-# same <got> <want> <what it shows>
-same() {
-    if [[ $1 == "$2" ]]; then
-        printf 'ok    %s\n' "$3"
-    else
-        fail "not $3: got $1, want $2"
-    fi
-}
 
 # event <jq filter>: wait for a line of effect dev, after those that were found before
 line=0
@@ -159,20 +252,14 @@ event() {
     fail "dev: $1"
 }
 
-stored=''
-if [[ -n $token ]]; then
-    if ! stored=$(effects) || ! before=$(selected); then
-        echo "cannot read the effects" >&2
-        exit 1
-    fi
+if ! stored=$(list effects) || ! before=$(request segments/0); then
+    echo "cannot read the effects" >&2
+    exit 1
 fi
 if [[ -n $token ]] && jq -e 'has("live")' <<<"$before" >/dev/null; then
     echo "skip  effect dev, push and delete: somebody uses a live script"
 elif [[ -n $token ]]; then
-    name=cli-device-test-$RANDOM
-    while jq -e --arg name "$name" 'any(.[]; .slug == $name)' <<<"$stored" >/dev/null; do
-        name=cli-device-test-$RANDOM
-    done
+    name=$(new_name "$stored")
     script=$tmp/$name.lua
     good='effect { name = "Test", version = 1 }
 function render(ctx, p) ctx:fade(1) end'
@@ -196,8 +283,8 @@ function render(ctx, p) ctx:fade(1) end'
     ended=$?
     dev=
     same $ended 0 "effect dev ends with exit code 0"
-    same "$(selected)" "$before" "the segment is as before"
-    same "$(effects)" "$stored" "nothing was stored"
+    same "$(request segments/0)" "$before" "the segment is as before"
+    same "$(list effects)" "$stored" "nothing was stored"
 
     slug=$name
     check 0 ".slug == \"$slug\" and .name == \"Test\"" effect push "$script" --token-file <(printf '%s' "$token")
@@ -207,7 +294,7 @@ function render(ctx, p) ctx:fade(1) end'
     check 5 '.error | .code == "script_error" and .line == 2' effect push "$script" --token-file <(printf '%s' "$token")
     check 5 '.error.code == "builtin"' effect push "$tmp/fire.lua" --slug flow --token-file <(printf '%s' "$token")
     check 0 ".deleted == \"$slug\"" effect delete "$slug" --yes --token-file <(printf '%s' "$token")
-    same "$(effects)" "$stored" "the script is gone"
+    same "$(list effects)" "$stored" "the script is gone"
 fi
 
 exit $failed

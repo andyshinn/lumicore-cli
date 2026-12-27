@@ -1,0 +1,9 @@
+$ lumicore preset apply Evening
+--- stderr
+error: there is no preset Evening
+See: lumicore preset list
+--- exit code 5
+$ lumicore preset apply Evening --json
+--- stderr
+{"error":{"code":"not_found","message":"there is no preset Evening"}}
+--- exit code 5

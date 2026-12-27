@@ -42,13 +42,14 @@ type Device struct {
 	Info  Info
 	State State
 
-	// C1: effects, segments, palettes, presets, relays
-
-	// C2: live scripts
-	Scripts  []Script
-	Selected string // the effect that is selected
-	Live     *Live  // nil: none
-	Now      func() time.Time
+	// C1 and C2: effects, segments, palettes, presets, relays
+	Effects  []Effect
+	Segment  Segment
+	Live     *Live            // the live script of the segment. nil: none
+	Now      func() time.Time // for the end of a live script
+	Palettes []Palette
+	Presets  []Preset
+	Relays   []Relay
 
 	// C3: config, restart, update
 }
@@ -73,8 +74,9 @@ func New(t testing.TB) *Device {
 
 	d.routes = append(d.routes, stateRoutes()...)
 
-	d.Scripts, d.Selected, d.Now = newScripts(), "fire", time.Now
-	d.routes = append(d.routes, scriptRoutes()...)
+	d.Effects, d.Now, d.Palettes, d.Relays = newEffects(), time.Now, newPalettes(), newRelays()
+	d.Segment = newSegment(d.Effects[0])
+	d.routes = slices.Concat(d.routes, effectRoutes(), segmentRoutes(), paletteRoutes(), presetRoutes(), relayRoutes())
 
 	d.server = httptest.NewServer(http.HandlerFunc(d.serve))
 	t.Cleanup(d.server.Close)
@@ -156,7 +158,8 @@ func Answer(status int, header http.Header, body string) Fault {
 	}
 }
 
-// A route is one method of one path. The path can end in "/*", which matches the rest of it.
+// A route is one method of one path. The path can have one "*", which matches any text. The first path
+// that matches counts, with all its methods. So "/effects/*/source" comes before "/effects/*".
 type route struct {
 	method, path string
 	auth         bool
@@ -215,9 +218,13 @@ func (d *Device) serve(w http.ResponseWriter, in *http.Request) {
 }
 
 func (d *Device) answer(r Request, chunked bool) response {
+	var found string
 	var allowed []string
 	for _, route := range d.routes {
-		if !route.matches(r.Path) {
+		if found == "" && route.matches(r.Path) {
+			found = route.path
+		}
+		if found == "" || route.path != found {
 			continue
 		}
 		if route.method != r.Method {
@@ -249,8 +256,8 @@ func (d *Device) answer(r Request, chunked bool) response {
 }
 
 func (r route) matches(path string) bool {
-	if prefix, found := strings.CutSuffix(r.path, "*"); found {
-		return strings.HasPrefix(path, prefix)
+	if before, after, found := strings.Cut(r.path, "*"); found {
+		return len(path) >= len(before)+len(after) && strings.HasPrefix(path, before) && strings.HasSuffix(path, after)
 	}
 	return path == r.path
 }

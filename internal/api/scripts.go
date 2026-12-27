@@ -5,40 +5,28 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
+	"slices"
 )
 
 // Scripts of effects, stored (§6.5 of the firmware's design) and live (§5.9).
 
-const scriptsPath = "/effects"
-
-// Script is the entry of an effect in the catalog, as far as its script is concerned.
-type Script struct {
-	Slug    string `json:"slug"`
-	Builtin bool   `json:"builtin"`
-	Name    string `json:"name"`
-	// Version and Hash are nil if the stored file is damaged.
-	Version *int `json:"version"`
-	// Hash is the SHA-256 of the script in lowercase hex.
-	Hash *string `json:"hash"`
-}
-
-// FindScript looks for a script in the catalog. found is false if it is not there.
-func (c *Client) FindScript(ctx context.Context, slug string) (script Result[Script], found bool, err error) {
-	type catalog struct {
+// FindEffect looks for an effect in the list. found is false if it is not there.
+func (c *Client) FindEffect(ctx context.Context, slug string) (effect Result[EffectEntry], found bool, err error) {
+	list, err := c.Effects(ctx)
+	if err != nil {
+		return effect, false, err
+	}
+	at := slices.IndexFunc(list.Value.Effects, func(e EffectEntry) bool { return e.Slug == slug })
+	if at < 0 {
+		return effect, false, nil
+	}
+	var entries struct {
 		Effects []json.RawMessage `json:"effects"`
 	}
-	list, err := get[catalog](ctx, c, scriptsPath)
-	if err != nil {
-		return script, false, err
+	if err := json.Unmarshal(list.Raw, &entries); err != nil {
+		return effect, false, err
 	}
-	for _, entry := range list.Value.Effects {
-		script, err = decode[Script](c, &Response{Body: entry})
-		if err != nil || script.Value.Slug == slug {
-			return script, err == nil, err
-		}
-	}
-	return Result[Script]{}, false, nil
+	return Result[EffectEntry]{Value: list.Value.Effects[at], Raw: entries.Effects[at]}, true, nil
 }
 
 // ScriptSource downloads a script, byte for byte.
@@ -51,8 +39,8 @@ func (c *Client) ScriptSource(ctx context.Context, slug string) ([]byte, error) 
 }
 
 // PutScript stores a script on the device.
-func (c *Client) PutScript(ctx context.Context, slug string, source []byte) (Result[Script], error) {
-	return sendScript[Script](ctx, c, Request{Path: Path("effects", slug), Body: source})
+func (c *Client) PutScript(ctx context.Context, slug string, source []byte) (Result[EffectEntry], error) {
+	return sendScript[EffectEntry](ctx, c, Request{Path: Path("effects", slug), Body: source})
 }
 
 // DeleteScript deletes a stored script.
@@ -61,37 +49,16 @@ func (c *Client) DeleteScript(ctx context.Context, slug string) error {
 	return err
 }
 
-// LiveSegment is a segment, as far as live scripts are concerned.
-type LiveSegment struct {
-	// Effect is nil while a live script runs.
-	Effect *string         `json:"effect"`
-	Params json.RawMessage `json:"params"`
-	Error  *string         `json:"error"`
-	// Live is nil without a live script, and false if it has failed. Then LiveError says why.
-	Live      *bool  `json:"live"`
-	Hash      string `json:"hash,omitempty"`
-	LiveError string `json:"live_error,omitempty"`
-}
-
-// LiveSegment reads what a segment shows.
-func (c *Client) LiveSegment(ctx context.Context, segment string) (Result[LiveSegment], error) {
-	answer, err := c.Do(ctx, Request{Method: http.MethodGet, Path: Path("segments", segment), Timeout: 5 * time.Second})
-	if err != nil {
-		return Result[LiveSegment]{}, err
-	}
-	return decode[LiveSegment](c, answer)
-}
-
 // RunLive runs a script on a segment without storing it, or keeps it if it runs already. It takes the light
 // from whatever is there. So it never sends twice: a later try could take it from somebody who has selected
 // something in between.
-func (c *Client) RunLive(ctx context.Context, segment string, source []byte) (Result[LiveSegment], error) {
-	return sendScript[LiveSegment](ctx, c, Request{Path: Path("segments", segment, "live"), Body: source, Once: true})
+func (c *Client) RunLive(ctx context.Context, n int, source []byte) (Result[Segment], error) {
+	return sendScript[Segment](ctx, c, Request{Path: segmentPath(n, "live"), Body: source, Once: true})
 }
 
 // EndLive ends the live script, if there is one, whoever has started it. So it never sends twice either.
-func (c *Client) EndLive(ctx context.Context, segment string) error {
-	_, err := c.Do(ctx, Request{Method: http.MethodDelete, Path: Path("segments", segment, "live"), Auth: true, Once: true})
+func (c *Client) EndLive(ctx context.Context, n int) error {
+	_, err := c.Do(ctx, Request{Method: http.MethodDelete, Path: segmentPath(n, "live"), Auth: true, Once: true})
 	return err
 }
 

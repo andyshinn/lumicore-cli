@@ -27,7 +27,7 @@ const (
 // EffectDevCmd is "effect dev" (§6.2 of the design).
 type EffectDevCmd struct {
 	File    string `arg:"" help:"The script."`
-	Segment string `help:"Number of the segment." default:"0" placeholder:"N"`
+	Segment int    `help:"Number of the segment." default:"0" placeholder:"N"`
 	Push    bool   `help:"Store the last good version at the end."`
 }
 
@@ -43,7 +43,7 @@ func (c *EffectDevCmd) Run(app *App) error {
 	}
 	if c.Push {
 		// Not after an hour of work.
-		script, found, err := client.FindScript(app.Ctx, slugOf(c.File))
+		script, found, err := client.FindEffect(app.Ctx, slugOf(c.File))
 		if err != nil {
 			return err
 		}
@@ -51,7 +51,7 @@ func (c *EffectDevCmd) Run(app *App) error {
 			return output.Usage("--push cannot replace the built-in effect %s. Give the file another name", script.Value.Slug)
 		}
 	}
-	before, err := client.LiveSegment(app.Ctx, c.Segment)
+	before, err := client.Segment(app.Ctx, c.Segment)
 	if err != nil {
 		return err
 	}
@@ -77,7 +77,7 @@ func (c *EffectDevCmd) Run(app *App) error {
 type devSession struct {
 	app     *App
 	client  *api.Client
-	segment string
+	segment int
 	watch   fileWatch
 
 	text []byte // as it was saved last
@@ -109,7 +109,7 @@ type ownership struct {
 
 // settle compares it with what the segment shows. It returns our version there, or nil. arrived means
 // that it is the one of maybe.
-func (o *ownership) settle(segment api.LiveSegment) (version []byte, arrived bool) {
+func (o *ownership) settle(segment api.Segment) (version []byte, arrived bool) {
 	switch {
 	case segment.Live == nil:
 	case o.maybe != nil && segment.Hash == hashOf(o.maybe):
@@ -132,7 +132,7 @@ const (
 
 // observe takes in everything that an answer about the segment says: whose script it is, whether it
 // works, and what the user has to know. Each answer goes through here.
-func (s *devSession) observe(now time.Time, answer api.Result[api.LiveSegment]) (seen, error) {
+func (s *devSession) observe(now time.Time, answer api.Result[api.Segment]) (seen, error) {
 	segment := answer.Value
 	version, arrived := s.light.settle(segment)
 	if version == nil {
@@ -236,7 +236,7 @@ func (s *devSession) idle() bool { return s.light.ours == nil && s.light.maybe =
 func (s *devSession) save(ctx context.Context, now time.Time) error {
 	if s.light.ours == nil || s.light.maybe != nil {
 		// What is there now may be replaced, also if it takes more than one try.
-		segment, err := s.client.LiveSegment(ctx, s.segment)
+		segment, err := s.client.Segment(ctx, s.segment)
 		if err != nil {
 			if s.light.ours == nil && s.light.maybe == nil && api.Temporary(err) {
 				s.todo = false // without knowing what is there, a later try could be too late
@@ -272,7 +272,7 @@ func (s *devSession) put(ctx context.Context, now time.Time) error {
 }
 
 // accepted is for a version that the device has got.
-func (s *devSession) accepted(now time.Time, version []byte, segment api.Result[api.LiveSegment]) error {
+func (s *devSession) accepted(now time.Time, version []byte, segment api.Result[api.Segment]) error {
 	s.light.ours, s.light.maybe = version, nil
 	s.ran = true
 	if bytes.Equal(version, s.text) {
@@ -311,7 +311,7 @@ func (*devSession) refused(err error) bool {
 // if nobody else has changed something.
 func (s *devSession) look(ctx context.Context, now time.Time) error {
 	s.lookAt = now.Add(lookEvery)
-	answer, err := s.client.LiveSegment(ctx, s.segment)
+	answer, err := s.client.Segment(ctx, s.segment)
 	if err != nil {
 		return s.later(err)
 	}
@@ -379,7 +379,7 @@ func (s *devSession) worksNot(version []byte) {
 }
 
 // lost is for when somebody else has the light now. It is not taken back until the next save.
-func (s *devSession) lost(segment api.Result[api.LiveSegment]) error {
+func (s *devSession) lost(segment api.Result[api.Segment]) error {
 	s.todo, s.bad = false, false
 	return s.event(devEvent{Event: "lost", Segment: segment.Raw},
 		"%s: not running, the segment shows %s. Save the file to run it again", s.watch.path, shown(segment.Value))
@@ -389,7 +389,7 @@ func (s *devSession) lost(segment api.Result[api.LiveSegment]) error {
 // has run.
 func (s *devSession) end(ctx context.Context, afterError bool) error {
 	for try := 0; ; try++ {
-		segment, err := s.client.LiveSegment(ctx, s.segment)
+		segment, err := s.client.Segment(ctx, s.segment)
 		if err != nil {
 			return stillRunning(err)
 		}
@@ -489,7 +489,7 @@ func (s *devSession) scriptFailed(event string, err error) error {
 }
 
 // shown tells what a segment shows.
-func shown(segment api.LiveSegment) string {
+func shown(segment api.Segment) string {
 	switch {
 	case segment.Live != nil && *segment.Live:
 		return "another live script"
