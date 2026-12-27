@@ -17,6 +17,7 @@ tmp=$(mktemp -d) && [[ $tmp == /* && -d $tmp ]] || {
 export XDG_CONFIG_HOME=$tmp AppData=$tmp LUMICORE_HOST=$host
 failed=0
 state=  # to put back
+slug=   # to delete
 
 # shellcheck disable=SC2329  # the trap calls it
 restore() {
@@ -25,7 +26,17 @@ restore() {
         curl -sf -m 15 --retry 3 -o /dev/null -X PATCH --data-binary "$state" "http://$host/api/v1/state" ||
             { echo "FAIL  the state was not put back: $state" >&2; status=1; }
     fi
+    if [[ -n $slug ]]; then
+        with_token DELETE segments/0/live
+        with_token DELETE "effects/$slug"
+    fi
     rm -rf "$tmp"
+}
+
+# shellcheck disable=SC2329
+with_token() {
+    curl -s -m 15 --retry 3 -o /dev/null -X "$1" "http://$host/api/v1/$2" \
+        -K <(printf 'header = "Authorization: Bearer %s"\n' "$token")
 }
 trap 'status=$?; trap "" INT TERM HUP; restore; exit $status' EXIT
 trap 'exit 130' INT TERM HUP
@@ -92,5 +103,81 @@ check 0 ".id == \"$id\"" device info
 check 0 '.profiles | length == 1' profile list
 check 2 '.error.code == "confirmation_needed"' profile delete test
 check 0 '.deleted == "test"' profile delete test --yes
+
+# --- effect files and effect dev (C2)
+
+export LUMICORE_HOST=$host
+effects() { curl -sf -m 15 "http://$host/api/v1/effects" | jq -cS '.effects | sort_by(.slug)'; }
+selected() { curl -sf -m 15 "http://$host/api/v1/segments/0" | jq -cS .; }
+no_script=cli-device-test-none
+check 0 '.slug == "fire" and (.source | contains("effect"))' effect pull fire
+check 0 '.file != null' effect pull fire --output "$tmp/fire.lua"
+check 0 '.hash != null' effect pull fire --output "$tmp/fire.lua"
+check 5 '.error.code == "not_found"' effect pull $no_script
+check 4 '.error.code == "no_token"' effect push "$tmp/fire.lua"
+check 2 '.error.code == "confirmation_needed"' effect delete $no_script --token-file <(printf 'x')
+
+# same <got> <want> <what it shows>
+same() {
+    if [[ $1 == "$2" ]]; then
+        printf 'ok    %s\n' "$3"
+    else
+        fail "not $3: got $1, want $2"
+    fi
+}
+
+# event <jq filter>: wait for a line of effect dev, after those that were found before
+line=0
+event() {
+    for _ in $(seq 50); do
+        if tail -n +$((line + 1)) "$tmp/dev" | head -1 | jq -e "$1" >/dev/null 2>&1; then
+            line=$((line + 1))
+            printf 'ok    dev: %s\n' "$1"
+            return
+        fi
+        sleep 0.2
+    done
+    cp "$tmp/dev" "$tmp/out"
+    cp "$tmp/dev.err" "$tmp/err"
+    fail "dev: $1"
+}
+
+if [[ -n $token ]]; then
+    slug=cli-device-test
+    script=$tmp/$slug.lua
+    good='effect { name = "Test", version = 1 }
+function render(ctx, p) ctx:fade(1) end'
+    stored=$(effects)
+    before=$(selected)
+
+    printf '%s\n' "$good" >"$script"
+    "$lumicore" effect dev "$script" --json --token-file <(printf '%s' "$token") >"$tmp/dev" 2>"$tmp/dev.err" </dev/null &
+    dev=$!
+    event '.event == "running" and .segment.live and .segment.effect == null'
+    printf '%s\nend\n' "$good" >"$script"  # in place
+    event '.event == "refused" and .error.line == 3 and (.error.message | contains("'"$slug"'.lua:3: "))'
+    printf '%s\n-- 2\n' "$good" >"$tmp/new" && mv "$tmp/new" "$script"  # replaced
+    event '.event == "running"'
+    printf 'effect { name = "Test", version = 1 }\nfunction render()\n  nothing()\nend\n' >"$script"
+    event '.event == "running"'
+    event '.event == "failed" and .error.line == 3'
+    printf '%s\n-- 3\n' "$good" >"$script"
+    event '.event == "running"'
+    kill -INT $dev
+    event '.event == "ended" and .segment.effect != null and .segment.live == null'
+    wait $dev
+    same $? 0 "effect dev ends with exit code 0"
+    same "$(selected)" "$before" "the segment is as before"
+    same "$(effects)" "$stored" "nothing was stored"
+
+    check 0 ".slug == \"$slug\" and .name == \"Test\"" effect push "$script" --token-file <(printf '%s' "$token")
+    check 0 ".slug == \"$slug\"" effect push "$script" --token-file <(printf '%s' "$token")
+    check 0 '.source | endswith("-- 3\n")' effect pull $slug
+    printf 'effect {\n= }\n' >"$script"
+    check 5 '.error | .code == "script_error" and .line == 2' effect push "$script" --token-file <(printf '%s' "$token")
+    check 5 '.error.code == "builtin"' effect push "$tmp/fire.lua" --slug flow --token-file <(printf '%s' "$token")
+    check 0 ".deleted == \"$slug\"" effect delete $slug --yes --token-file <(printf '%s' "$token")
+    same "$(effects)" "$stored" "the script is gone"
+fi
 
 exit $failed
