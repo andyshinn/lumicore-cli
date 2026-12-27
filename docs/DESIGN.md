@@ -1,7 +1,7 @@
 # Lumicore CLI — Design
 
 **First written:** 2026-12-27
-**Status:** C0 is done (2026-12-27).
+**Status:** C0 and C2 are done (2026-12-27).
 **Goal:** One binary, `lumicore`, to flash, set up, control and update a Lumicore LED controller and to develop
 effects for it, for people, scripts and agents.
 
@@ -97,7 +97,7 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | 5 | The device refused the request |
 | 6 | The config was changed by someone else (412) |
 | 7 | The update was not confirmed or was rolled back |
-| 130 | Stopped with Ctrl-C |
+| 130 | Stopped with Ctrl-C. Not `effect dev`, which ends that way (§6.2) |
 
 Commands, JSON fields and exit codes are an interface: tests cover them, and they change only with a note in the release.
 Fields can be added.
@@ -211,23 +211,44 @@ One package, `internal/api`, is the only code that speaks HTTP to a device.
 
 - The slug is the file name without `.lua`, or `--slug`. Built-in slugs cannot be replaced.
 - If the catalogue has the same `hash` already, nothing is sent.
-- A `script_error` is printed as `fire2.lua:12: message`, so that editors can jump to it.
+- A `script_error` is printed as `fire2.lua:12: message`, with the path as it was given and without `error:` before it, so that
+  editors can jump to it. With `--json` the message is the same, and `line` is a field.
+- `effect pull` writes the script to stdout byte for byte, or escaped if that is a terminal. With `-o` it asks before it replaces a
+  different file, and replaces it only when the new one is complete. What is not a regular
+  file, such as a pipe or a device, is refused, except the null device. `--json` has `slug`, `hash` and `source`, or `file` with `-o`.
 
 ### 6.2 Dev
 
 `effect dev fire2.lua` runs the script on the segment with `PUT /segments/{n}/live` and again on each save. Nothing is stored
 on the device until `effect push`.
 
-- It watches the directory, because many editors replace the file instead of writing to it. Saves close together count as one.
+- It looks at the file 10 times a second, and reads it when two looks in a row see the same change. So it notices editors that
+  replace the file instead of writing to it, does not read one that is still being written, and saves close together count as one. This needs no library,
+  and works on network drives. (It was to watch the directory with events of the system.)
+- A save without a change does nothing, except after the light was lost (below).
 - A refused script leaves the last good version running. Its error is printed in the format of §6.1; the device calls the
-  script `live`, so the CLI puts the file name in its place.
+  script `live`, so the CLI puts the file name in its place. The session can also start with a broken script.
 - The device ends a live script 30 s after the last `PUT`. So the CLI repeats it every 10 s, but **looks first** with
   `GET /segments/{n}`: if somebody has selected something else meanwhile, it does not take the light back. It says so and waits for the next save.
+- The session knows one owner of the light at a time: the version that it saw or was told last, or nobody. A `PUT` or `DELETE` for a live script is
+  sent only once, also if the device is `busy`, and it looks again before each further try. A new version is sent again
+  only if the segment still shows what it showed when the file was saved.
+- **Limits.** The API has no conditional `PUT` or `DELETE`, so somebody's change in the few milliseconds between the look and the request
+  is overwritten. And two clients with exactly the same script cannot be told apart, because only its hash is known.
 - It reads the segment once per second. `live_error` is printed once. A script that failed is not sent again until it changes.
+- If the device does not answer for a while, the session goes on, with one warning. If the device cannot be reached at the start, the command fails.
 - Values changed with `segment set <n> -p` meanwhile are kept by the device between versions. While a script is live, `effect` is
   `null` and the device has no schema for it, so `segment set` sends the values as JSON types and lets the device check them.
-- On Ctrl-C it sends `DELETE`, and the previous effect returns with its values. If the CLI is killed, the device does that after 30 s.
-- `--push` stores the last good version at the end.
+- On Ctrl-C it sends `DELETE`, and the previous effect returns with its values. A request that runs may finish first, for up to 3 s,
+  so that it cannot start the script afterwards. The script of somebody else is left alone, also if it is an earlier version of this one.
+  After a version that failed nothing has to be ended, and the device forgets its error after 30 s. If the CLI is killed, the device ends the script after 30 s.
+- **Ctrl-C is the normal end, so the exit code is 0**, also for `SIGTERM`. It is 130 only before the script was first sent. If the script
+  could not be ended or stored, that error gives the exit code.
+- `--push` stores the last good version at the end: the last one that was seen to run without an error. If there is none, the
+  code is `nothing_to_push`. The name of a built-in effect is refused at the start.
+- With `--json` each line has an `event`: `running` (with `hash` and `segment`), `refused` and `failed` (with `error`), `lost` and `ended` (with
+  `segment`) and `pushed` (with `effect`). Errors of the script are events on stdout, because they do not end the command.
+- Firmware without live scripts is named in the error.
 
 ### 6.3 Check (after the first release)
 
