@@ -21,6 +21,7 @@ LUMICORE_TEST_HOST=<address> go test -count=1 ./internal/apitest    # is the fak
 
 - Always use `with-board.sh` of the firmware for a test board, because other threads share it. Keep holds short, and
   brightness at 40 or lower.
+- `scripts/device-test.sh` also tests `usb` if `LUMICORE_PORT` is set, and flashes a release from `LUMICORE_TEST_RELEASE`.
 - When you try the binary by hand, set `XDG_CONFIG_HOME` to a temporary folder. Never touch the user's config file.
 
 ## Layout
@@ -31,6 +32,8 @@ LUMICORE_TEST_HOST=<address> go test -count=1 ./internal/apitest    # is the fak
 - `internal/apitest/`: the fake device, one file per endpoint group
 - `internal/discover/`: the only mDNS client. Its answers are from anybody, so they never prove what a device is
 - `internal/profile/`: the config file, and the choice of host and token
+- `internal/serial/`: ports, the log with the token, Improv. `internal/flash/`: the only user of espflasher. `internal/usbtest/`: a fake
+  board for both; in `internal/cli` tests use `board(t)`
 - `internal/release/`: releases of the firmware: manifest, checksums, downloads, cache. `releasetest/` makes some for tests
 - `internal/output/`: results, errors, exit codes, questions, progress. The other packages print nothing
 - `scripts/licenses/`: the licenses of what is linked. Read that of a new dependency, then add it to `reviewed.txt`

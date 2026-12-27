@@ -9,7 +9,9 @@ import (
 	"golang.org/x/term"
 
 	"github.com/andyshinn/lumicore-cli/internal/discover"
+	"github.com/andyshinn/lumicore-cli/internal/flash"
 	"github.com/andyshinn/lumicore-cli/internal/output"
+	"github.com/andyshinn/lumicore-cli/internal/serial"
 )
 
 // Build is what is known about this binary. All fields are empty if it is not a release.
@@ -51,6 +53,7 @@ func System(build Build) Env {
 		Commit:  build.Commit,
 		Date:    build.Date,
 		Getenv:  os.Getenv,
+		USB:     USB{Ports: serial.Ports, Open: serial.Open, Flash: flash.Library},
 		OS:      runtime.GOOS,
 		Browse:  discover.Browse,
 		Streams: output.Streams{

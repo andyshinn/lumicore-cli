@@ -11,7 +11,7 @@ run = "CGO_ENABLED=0 go build -o lumicore ./cmd/lumicore"
 
 [tasks.lint]
 description = "go vet, golangci-lint, shellcheck, actionlint and the release config"
-run = ["go vet ./...", "golangci-lint run", "shellcheck install.sh scripts/*.sh", "actionlint", "goreleaser check"]
+run = ["go mod tidy -diff", "go vet ./...", "golangci-lint run", "shellcheck install.sh scripts/*.sh", "actionlint", "goreleaser check"]
 
 [tasks.test]
 description = "All tests"

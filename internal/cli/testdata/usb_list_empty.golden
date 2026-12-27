@@ -1,0 +1,6 @@
+$ lumicore usb list
+No serial ports on USB
+$ lumicore usb list --json
+{
+  "ports": []
+}

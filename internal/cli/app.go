@@ -22,6 +22,7 @@ type Env struct {
 	Version string
 	Commit  string // empty if unknown, like Date
 	Date    string
+	USB     USB
 
 	// For tests. nil: the real ones.
 	Clock    *Clock

@@ -38,6 +38,9 @@ func TestComplete(t *testing.T) {
 		"effect pull fire2 --output=x":    ":files",
 		"state get --token-file ":         ":files",
 		"segment set 0 -p speed=1 --ef":   "--effect",
+		"usb setup --skip ":               "flash wifi profile leds",
+		"usb setup --clock":               "--clock-pin",
+		"usb flash --dir ":                ":files",
 		"completion ":                     "bash zsh fish powershell",
 		"nope ":                           "state segment effect palette preset relay config device profile version completion",
 	} {

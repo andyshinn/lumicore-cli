@@ -1,0 +1,6 @@
+Using the port /dev/cu.usbserial-lumicore-test
+Connecting to the board
+Erasing
+Writing, which takes about a minute
+Installed Lumicore 0.1.0 on 0102a3040abc (esp32)
+To connect it to Wi-Fi: lumicore usb wifi --port /dev/cu.usbserial-lumicore-test
