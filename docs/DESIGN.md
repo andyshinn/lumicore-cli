@@ -181,7 +181,7 @@ copy for `profile add` for each device.
 - An announcement without a valid `id`, port or IPv4 address is left out, which `--debug` shows. The same `id` at two addresses is
   listed twice, with a warning.
 - The line for `profile add` has the address, because it is unique. Its name for the profile has only letters, digits and dashes, because
-  the device's name can come from anybody and the line ends up in a shell.
+  the device's name can come from anybody and the line ends up in a shell. No two lines have the same name.
 - To find nothing is exit code 0 and `{"devices": []}`. The possible reasons go to stderr, on macOS also the permission for the local
   network. If no question can be sent, that is `unreachable`, exit code 3. macOS should do this without the permission. (unverified)
 
@@ -189,7 +189,10 @@ copy for `profile add` for each device.
 on Linux: without cgo, Go does not use the system's mDNS there.
 
 - Only names with one label before `.local`, as in FW §6.1. Others can be from a DNS server.
-- The answer is kept for its TTL, up to 2 minutes and only in memory, because each request with the token is a new connection. If nothing accepts
+- The system gets the name with a dot at the end, so that a search domain cannot turn it into `lumicore.local.example.org`.
+- If the system knows several addresses, they are tried in its order, within 5 s together, until one accepts a connection. The `id` is then checked
+  on this connection. Nothing that was sent is repeated at the next address.
+- An mDNS answer that was used is kept for its TTL, up to 2 minutes and only in memory, because each request with the token is a new connection. If nothing accepts
   a connection there, it is asked for again.
 - None of this says who is at the address. The check of the `id` in §4 is on the connection itself, after the name was resolved.
 
@@ -198,6 +201,7 @@ on Linux: without cgo, Go does not use the system's mDNS there.
 - One with a port of its own, to which devices answer directly. It works if port 5353 is not shared, and should get through the Windows firewall. (unverified)
 - One on the shared port 5353, where devices answer to all. Firewalls on Linux often let only that through. (unverified)
 - Repeating is necessary: in 8 rounds with two boards, single questions were often lost, but both boards had answered within 1.7 s in 7 of them.
+  A run asks three times, so one lost packet cannot make the list empty. A device that has just restarted can still be missing.
 - There are no questions over IPv6, because the firmware has no IPv6 address.
 - Answers from outside of the networks of this computer are dropped (RFC 6762 §11).
 
