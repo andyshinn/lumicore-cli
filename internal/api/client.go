@@ -34,6 +34,8 @@ type Options struct {
 	// same connection, each time.
 	ExpectID  string
 	UserAgent string
+	// Wait pauses before a request is sent again. nil: it waits. Tests use another clock.
+	Wait func(context.Context, time.Duration) error
 	// Log gets a line for each request and answer. The token is never in it.
 	Log func(line string)
 }
@@ -50,7 +52,11 @@ type Client struct {
 
 // New makes a client for a host from ParseHost.
 func New(host string, opts Options) *Client {
-	return &Client{host: host, opts: opts, plain: newTransport(dial), wait: wait}
+	c := &Client{host: host, opts: opts, plain: newTransport(dial), wait: opts.Wait}
+	if c.wait == nil {
+		c.wait = wait
+	}
+	return c
 }
 
 type dialFunc func(ctx context.Context, network, address string) (net.Conn, error)
@@ -83,6 +89,16 @@ func oneConnection() *http.Transport {
 
 // Host is the address of the device.
 func (c *Client) Host() string { return c.host }
+
+// Expect sets the ExpectID of the options, for a command that sends several requests to one device. Without
+// it, another device could answer at the address after a restart. It has no effect if there is an id already.
+func (c *Client) Expect(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.opts.ExpectID == "" {
+		c.opts.ExpectID = id
+	}
+}
 
 // HasToken tells whether requests with Auth can be sent.
 func (c *Client) HasToken() bool { return c.opts.Token != "" }

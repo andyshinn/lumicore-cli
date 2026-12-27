@@ -113,6 +113,17 @@ func TestChangedIDGetsNoToken(t *testing.T) {
 	}
 }
 
+func TestExpect(t *testing.T) {
+	d := apitest.New(t)
+	c := client(d, api.Options{Token: apitest.Token})
+	c.Expect("ffffffffffff")
+	c.Expect(d.Info.ID) // too late
+	var wrong *api.WrongDeviceError
+	if err := c.CheckToken(t.Context()); !errors.As(err, &wrong) || sentToken(d) {
+		t.Errorf("got %v", err)
+	}
+}
+
 // The device that told its id closes the connection, and another one gets the next.
 func TestTokenStaysOnTheCheckedConnection(t *testing.T) {
 	const info = `"version":"1","firmware":{"build":"b","slot":"s","confirmed":true},"chip":{"model":"m","cores":2},"flash_size":1,` +
