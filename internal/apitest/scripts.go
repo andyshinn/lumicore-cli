@@ -41,7 +41,8 @@ type Live struct {
 	Source  string
 	LastPut time.Time
 	Running bool
-	Error   string // after a failure
+	Failing string // the error with which it fails before the next request
+	Error   string // set for one request while it still runs, as the device needs a moment to stop it
 }
 
 type scriptEntry struct {
@@ -203,25 +204,25 @@ func (d *Device) tendLive() {
 		d.Live = nil
 		return
 	}
-	if mark := failsMark.FindStringSubmatch(d.Live.Source); mark != nil {
-		d.FailLive("live:" + mark[1])
+	if d.Live.Running && d.Live.Error != "" {
+		d.Live.Running = false
+	} else if d.Live.Running {
+		d.Live.Error = d.Live.Failing
 	}
 }
 
-// FailLive stops the live script with an error. Call it within Update.
-func (d *Device) FailLive(message string) {
-	if d.Live.Running {
-		d.Live.Running, d.Live.Error = false, message
-	}
-}
+// FailLive makes the live script fail. Call it within Update.
+func (d *Device) FailLive(message string) { d.Live.Failing = message }
 
 func (d *Device) segment() liveSegment {
 	segment := liveSegment{Effect: &d.Selected, Params: map[string]any{}}
 	if live := d.Live; live != nil {
 		running := live.Running
-		segment.Live, segment.Hash, segment.LiveError = &running, ScriptHash(live.Source), live.Error
-		if running {
-			segment.Effect = nil
+		segment.Live, segment.Hash = &running, ScriptHash(live.Source)
+		if !running {
+			segment.LiveError = live.Error
+		} else if segment.Effect = nil; live.Error != "" {
+			segment.Error = &live.Error
 		}
 	}
 	return segment
@@ -236,7 +237,7 @@ func putLive(d *Device, r Request) response {
 	if d.Live != nil {
 		d.Live.LastPut = d.Now()
 		if source == d.Live.Source {
-			if d.Live.Running {
+			if d.Live.Error == "" {
 				return ok(d.segment())
 			}
 			line, _, _ := strings.Cut(strings.TrimPrefix(d.Live.Error, "live:"), ":")
@@ -248,5 +249,8 @@ func putLive(d *Device, r Request) response {
 		return *bad
 	}
 	d.Live = &Live{Source: source, LastPut: d.Now(), Running: true}
+	if mark := failsMark.FindStringSubmatch(source); mark != nil {
+		d.Live.Failing = "live:" + mark[1]
+	}
 	return ok(d.segment())
 }

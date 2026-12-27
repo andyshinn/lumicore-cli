@@ -616,3 +616,50 @@ func TestDevFileCannotBeReadForAMoment(t *testing.T) {
 	dev.pass(pollEvery)
 	dev.wants(running + running)
 }
+
+// The answer for B is lost, and C is saved before the next look. That B ran must not be forgotten.
+func TestDevSaveAfterALostAnswer(t *testing.T) {
+	b, c := goodScript+"-- B\n", failingScript
+	for name, test := range map[string]struct {
+		b    string
+		good string
+	}{"B runs": {b, b}, "B fails": {failingScript + "-- B\n", goodScript}} {
+		t.Run(name, func(t *testing.T) {
+			dev := newDev(t, false, goodScript)
+			dev.pass(400 * time.Millisecond)
+			dev.d.Next(func(http.ResponseWriter, apitest.Request) bool {
+				startScript(test.b)(dev.d)
+				if test.b != b {
+					dev.d.FailLive("live:7: no")
+				}
+				panic(http.ErrAbortHandler)
+			})
+			dev.save(test.b)
+			dev.save(c)
+			dev.pass(2 * time.Second)
+			dev.check(dev.s.end(t.Context(), false))
+			if string(dev.s.good) != test.good {
+				t.Errorf("%q counts as good, want %q", dev.s.good, test.good)
+			}
+			if out := dev.out.String(); strings.Count(out, running) != 3 || !strings.Contains(out, "x.lua:5: ") {
+				t.Errorf("got %q", out)
+			}
+		})
+	}
+}
+
+// The device can tell the error a moment before it stops the script.
+func TestDevEndWhileTheDeviceStopsTheScript(t *testing.T) {
+	dev := newDev(t, false, goodScript)
+	dev.pass(time.Second)
+	dev.save(goodScript + "-- 2\n")
+	dev.pass(time.Second)
+	if string(dev.s.good) == goodScript {
+		t.Fatal("the second version does not count as good")
+	}
+	dev.d.Update(func(d *apitest.Device) { d.FailLive("live:7: no") })
+	dev.check(dev.s.end(t.Context(), false))
+	if string(dev.s.good) != goodScript || dev.live() != "" {
+		t.Errorf("%q counts as good, and it runs %q", dev.s.good, dev.live())
+	}
+}

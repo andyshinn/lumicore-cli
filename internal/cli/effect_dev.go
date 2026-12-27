@@ -121,6 +121,44 @@ func (o *ownership) settle(segment api.LiveSegment) (version []byte, arrived boo
 	return version, arrived
 }
 
+// seen is what an answer about the segment means for the session.
+type seen int
+
+const (
+	seenOthers  seen = iota // somebody else's, or what was there before
+	seenStopped             // our version, which has failed
+	seenRunning             // our version
+)
+
+// observe takes in everything that an answer about the segment says: whose script it is, whether it
+// works, and what the user has to know. Each answer goes through here.
+func (s *devSession) observe(now time.Time, answer api.Result[api.LiveSegment]) (seen, error) {
+	segment := answer.Value
+	version, arrived := s.light.settle(segment)
+	if version == nil {
+		return seenOthers, nil
+	}
+	if arrived { // the device had got it after all
+		if err := s.accepted(now, version, answer); err != nil {
+			return seenRunning, err
+		}
+	}
+	if *segment.Live && segment.Error == nil {
+		s.works(version)
+		return seenRunning, nil
+	}
+	s.worksNot(version)
+	if *segment.Live {
+		return seenRunning, nil // the device is about to stop it. The next answer has the error
+	}
+	s.light.ours, s.light.base = nil, string(answer.Raw)
+	if !s.todo && bytes.Equal(s.text, version) {
+		s.bad = true
+	}
+	return seenStopped, s.scriptFailed("failed",
+		located(&api.Error{Code: "script_error", Message: segment.LiveError}, s.watch.path, "live"))
+}
+
 // run returns nil after Ctrl-C.
 func (s *devSession) run() error {
 	interrupted := s.app.Ctx
@@ -210,7 +248,9 @@ func (s *devSession) save(ctx context.Context, now time.Time) error {
 			return s.later(err)
 		}
 		s.recovered()
-		s.light.settle(segment.Value)
+		if _, err := s.observe(now, segment); err != nil || !s.todo {
+			return err
+		}
 		s.light.base = string(segment.Raw)
 	}
 	return s.send(ctx, now)
@@ -221,7 +261,7 @@ func (s *devSession) put(ctx context.Context, now time.Time) error {
 	s.light.maybe = s.text
 	answer, err := s.client.RunLive(ctx, s.segment, s.text)
 	if err == nil {
-		return s.accepted(now, answer)
+		return s.accepted(now, s.text, answer)
 	}
 	var refused *api.Error
 	var network *api.NetworkError
@@ -231,9 +271,8 @@ func (s *devSession) put(ctx context.Context, now time.Time) error {
 	return err
 }
 
-// accepted is for the version of maybe, which the device has.
-func (s *devSession) accepted(now time.Time, segment api.Result[api.LiveSegment]) error {
-	version := s.light.maybe
+// accepted is for a version that the device has got.
+func (s *devSession) accepted(now time.Time, version []byte, segment api.Result[api.LiveSegment]) error {
 	s.light.ours, s.light.maybe = version, nil
 	s.ran = true
 	if bytes.Equal(version, s.text) {
@@ -277,27 +316,24 @@ func (s *devSession) look(ctx context.Context, now time.Time) error {
 		return s.later(err)
 	}
 	s.recovered()
-	segment := answer.Value
 	hadNone := s.light.ours == nil
-	version, arrived := s.light.settle(segment)
+	what, err := s.observe(now, answer)
 	switch {
-	case version == nil && s.todo && hadNone && string(answer.Raw) == s.light.base:
+	case err != nil:
+		return err
+	case what == seenOthers && s.todo && hadNone && string(answer.Raw) == s.light.base:
 		return s.send(ctx, now)
-	case version == nil:
+	case what == seenOthers:
 		return s.lost(answer)
-	case arrived: // the device had got it after all
-		s.light.maybe = version
-		if err := s.accepted(now, answer); err != nil {
-			return err
-		}
-	}
-	if !*segment.Live {
-		return s.failed(ctx, now, answer)
-	}
-	if segment.Error == nil {
-		s.works(version)
+	case what == seenStopped && s.todo:
+		return s.send(ctx, now)
+	case what == seenStopped:
+		return nil
 	}
 	switch {
+	case answer.Value.Error != nil && !s.todo:
+		s.lookAt = now.Add(lookSoon) // the device is stopping it
+		return nil
 	case now.Sub(s.keptAt) >= keepEvery: // before a new version, which may fail for longer than 30 s
 		return s.keep(ctx, now)
 	case s.todo:
@@ -329,21 +365,6 @@ func (s *devSession) later(err error) error {
 	return nil
 }
 
-// failed is for our version if the device has stopped it.
-func (s *devSession) failed(ctx context.Context, now time.Time, segment api.Result[api.LiveSegment]) error {
-	version := s.light.ours
-	s.light.ours, s.light.base = nil, string(segment.Raw)
-	s.worksNot(version)
-	if !s.todo && bytes.Equal(s.text, version) {
-		s.bad = true
-	}
-	err := s.scriptFailed("failed", located(&api.Error{Code: "script_error", Message: segment.Value.LiveError}, s.watch.path, "live"))
-	if err != nil || !s.todo {
-		return err
-	}
-	return s.send(ctx, now)
-}
-
 func (s *devSession) works(version []byte) {
 	if !bytes.Equal(s.good, version) {
 		s.good, s.older = version, s.good
@@ -372,19 +393,15 @@ func (s *devSession) end(ctx context.Context, afterError bool) error {
 		if err != nil {
 			return stillRunning(err)
 		}
-		version, arrived := s.light.settle(segment.Value)
-		s.ran = s.ran || arrived
-		if version == nil || !*segment.Value.Live {
-			if version != nil {
-				s.worksNot(version)
-			}
+		what, err := s.observe(time.Now(), segment)
+		if err != nil {
+			return err
+		}
+		if what != seenRunning {
 			if afterError && !s.ran {
 				return nil
 			}
 			return s.event(devEvent{Event: "ended", Segment: segment.Raw}, "Ended. The segment shows %s", shown(segment.Value))
-		}
-		if segment.Value.Error == nil {
-			s.works(version)
 		}
 		// Once, and then the next look decides: by then somebody else may have a script there.
 		if err := s.client.EndLive(ctx, s.segment); err != nil && (!api.Temporary(err) || try == endTries-1) {
