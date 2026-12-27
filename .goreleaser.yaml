@@ -30,7 +30,7 @@ builds:
     goos: [windows]
     goarch: [amd64]
 
-# The install script depends on these names, and on checksums.txt.
+# The install script and scripts/formula depend on these names, and on checksums.txt.
 archives:
   - &archive
     id: macos
@@ -127,31 +127,3 @@ release:
   prerelease: auto
   extra_files:
     - glob: install.sh
-
-homebrew_casks:
-  - name: lumicore
-    ids: [macos]
-    repository:
-      owner: andyshinn
-      name: homebrew-lumicore
-      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
-    commit_author:
-      name: lumicore-cli release
-      email: andyshinn@users.noreply.github.com
-    commit_msg_template: "lumicore {{ .Version }}"
-    skip_upload: auto # not for pre-releases
-    homepage: https://github.com/andyshinn/lumicore-cli
-    description: Control and set up Lumicore LED controllers
-    completions:
-      bash: completions/lumicore.bash
-      zsh: completions/_lumicore
-      fish: completions/lumicore.fish
-    # The binary is not signed, so macOS would refuse to run it.
-    hooks:
-      post:
-        install_steps: |
-          run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/lumicore"]
-    zap:
-      trash:
-        - ~/.cache/lumicore
-        - ~/.config/lumicore

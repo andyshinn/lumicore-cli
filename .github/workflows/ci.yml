@@ -71,6 +71,7 @@ jobs:
         with:
           version: v2.20.7  # also in mise.toml and release.yml
           args: release --snapshot --clean
+      - run: scripts/snapshot-formula.sh
       - run: scripts/test-packages.sh
       - uses: actions/upload-artifact@v7
         with:
@@ -81,4 +82,4 @@ jobs:
             dist/*.deb
             dist/*.rpm
             dist/checksums.txt
-            dist/homebrew/Casks/lumicore.rb
+            dist/lumicore.rb

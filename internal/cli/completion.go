@@ -19,7 +19,7 @@ type CompletionCmd struct {
 
 // Help says how to use it.
 func (CompletionCmd) Help() string {
-	return `The packages and the Homebrew cask install the completion. Otherwise add a line to the start file of the shell:
+	return `The packages and Homebrew install the completion. Otherwise add a line to the start file of the shell:
 
   bash        eval "$(lumicore completion bash)"
   zsh         eval "$(lumicore completion zsh)"    # after compinit

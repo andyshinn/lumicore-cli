@@ -14,13 +14,17 @@ mise trust && mise install && mise run build   # makes ./lumicore
 ```
 
 `lumicore usb setup` and `lumicore device update` then need firmware that you built: see `--dir` and `--file` in their help.
-Everything below in this section is for the first release.
 
-**macOS**, with Homebrew:
+**macOS or Linux**, with Homebrew:
 
 ```bash
-brew install --cask andyshinn/lumicore/lumicore
+brew install andyshinn/lumicore/lumicore          # the latest release
+brew install --HEAD andyshinn/lumicore/lumicore   # or the newest code, which it compiles
 ```
+
+`brew upgrade --fetch-HEAD lumicore` updates the second one.
+
+Before the first release only `--HEAD` works, and nothing below in this section.
 
 **macOS or Linux**, with a script. It checks the SHA-256 of the download and installs to `~/.local/bin`, without `sudo`:
 

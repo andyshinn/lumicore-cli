@@ -534,16 +534,17 @@ A tag `v<version>` runs GoReleaser. CLI versions are independent of firmware ver
 
 | Platform | Files |
 |---|---|
-| macOS arm64, amd64 | `.tar.gz`, Homebrew tap, install script |
-| Linux amd64, arm64, armv7 | `.tar.gz`, `.deb`, `.rpm`, container image on GHCR (no armv7), install script |
+| macOS arm64, amd64 | `.tar.gz`, Homebrew, install script |
+| Linux amd64, arm64, armv7 | `.tar.gz`, `.deb`, `.rpm`, container image on GHCR (no armv7), Homebrew (no armv7), install script |
 | Windows amd64 | `.zip` with `lumicore.exe` |
 
-- The archives have the completions, the licenses and the README. The packages and the cask install the completions, the install script only the program.
+- The archives have the completions, the licenses and the README. The packages and Homebrew install the completions, the install script only the program.
 - `mise run snapshot` makes all of it in `dist` without publishing, and `mise run packages` also installs it in containers.
-- GoReleaser has deprecated Homebrew formulas for prebuilt binaries, so the tap, `andyshinn/homebrew-lumicore`, has a cask.
-  It is only for macOS: on Linux there are the packages and the script. It is not changed by a pre-release.
-- **macOS builds are not signed.** The cask removes the quarantine mark after the install, with an `install_steps` hook as GoReleaser documents. The install
-  script does not set it. A file downloaded with a browser is blocked at first, which the README explains.
+- **Homebrew:** the tap `andyshinn/homebrew-lumicore` has one formula. It installs the program of a release, or with `--HEAD` compiles `main`.
+  A cask cannot do the second. GoReleaser has deprecated its formulas, so `scripts/formula` writes it from `checksums.txt`, and the workflow
+  commits it. A pre-release does not change it. Without a release, `scripts/formula` writes one that only has `--HEAD`.
+- **macOS builds are not signed.** Homebrew sets no quarantine mark for a formula, and the install
+  script does not set it either. A file downloaded with a browser is blocked at first, which the README explains.
 - **`install.sh`** is a file of each release and is run from `releases/latest/download`, so that it fits to the files. It takes the version from the names in
   `checksums.txt`, checks the SHA-256, and tries the program before it replaces an old one. It installs to `~/.local/bin` without `sudo`, unless told otherwise with
   `--dir`, and `--version` chooses another version. All of it is between `{` and `}`, so that a script that is cut off does nothing.
@@ -556,11 +557,11 @@ A tag `v<version>` runs GoReleaser. CLI versions are independent of firmware ver
   `espflasher`, which Espressif has under MIT or Apache 2.0.
 - **The workflow** (`release.yml`) refuses a tag that is not `v<version>`, not on `main`, or older than another stable tag. It then runs all of CI, which also makes a snapshot and installs it in
   containers. Only if all of that passes, and the token can write to the tap, the job that publishes goes on: container image, GitHub release (a draft
-  until all files are there), cask. These three cannot be done at once:
+  until all files are there), formula. These three cannot be done at once:
   - **If it fails before the GitHub release is out**, the run can be started again. It is the same commit, so at most the image is replaced by one with the same program.
     A draft that is left over must be deleted by hand. If the code has to change, release the next version.
   - **If the GitHub release is out**, a second run is refused. Release the next version.
-  - Versions are published one after the other, and tags are compared again just before. Otherwise `latest`, the cask and the install script could go back to an older
+  - Versions are published one after the other, and tags are compared again just before. Otherwise `latest`, the formula and the install script could go back to an older
     version. Tags count, and not only releases, because a version that failed halfway may have moved some of them. So there are no fixes for older versions.
 - **Token for the tap:** the token of a workflow only works in its own repository. `HOMEBREW_TAP_TOKEN` is a fine-grained personal access token, only for the repository
   `andyshinn/homebrew-lumicore`, with "Contents: read and write" and nothing else. It expires, after a year at most.

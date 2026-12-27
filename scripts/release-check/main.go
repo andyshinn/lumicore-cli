@@ -25,7 +25,7 @@ func main() {
 	}
 }
 
-// check refuses what would take a step back: the image "latest", the cask and the latest release on GitHub,
+// check refuses what would take a step back: the image "latest", the formula and the latest release on GitHub,
 // from which the install script comes, always move to the version that is published last. A version that
 // failed halfway may have moved some of them, and only its tag tells about it. So any newer tag counts.
 func check(tag string, repository io.Reader) error {

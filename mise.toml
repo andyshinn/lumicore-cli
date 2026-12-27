@@ -31,7 +31,7 @@ depends = ["lint", "test", "cross", "licenses"]
 
 [tasks.snapshot]
 description = "Make the files of a release in dist, without publishing anything. Needs Docker with buildx"
-run = "goreleaser release --snapshot --clean"
+run = ["goreleaser release --snapshot --clean", "scripts/snapshot-formula.sh"]
 
 [tasks.packages]
 description = "Install the files of a snapshot in containers"

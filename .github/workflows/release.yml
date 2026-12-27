@@ -63,7 +63,7 @@ jobs:
           version: v2.20.7  # also in mise.toml and ci.yml
           install-only: true
       - *check  # again, because there may be a newer tag since CI started
-      # The cask is the last step of GoReleaser, too late to find out that it cannot be written.
+      # The formula is the last step, too late to find out that it cannot be written.
       - name: The token can write to the tap
         env:
           TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
@@ -90,8 +90,25 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
-      # In this order: container image, release (a draft until all files are there), cask.
+      # In this order: container image, release (a draft until all files are there), formula.
       - run: goreleaser release --clean
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      - name: Formula in the tap
+        if: ${{ !contains(github.ref_name, '-') }}  # not for pre-releases
+        env:
+          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          tap=$RUNNER_TEMP/tap
+          mkdir -p "$tap/Formula"
+          go run ./scripts/formula "${GITHUB_REF_NAME#v}" dist/checksums.txt >"$tap/Formula/lumicore.rb"
+          cd "$tap"
+          git config user.name "lumicore-cli release"
+          git config user.email andyshinn@users.noreply.github.com
+          git add Formula/lumicore.rb
+          git commit -m "lumicore ${GITHUB_REF_NAME#v}"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
+          git pull -q --rebase  # the tap also has other programs
+          git push origin HEAD

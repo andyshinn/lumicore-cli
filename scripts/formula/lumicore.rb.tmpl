@@ -1,0 +1,55 @@
+# Made by scripts/formula of lumicore-cli. Each release replaces this file, so change it there.
+class Lumicore < Formula
+  desc "Control and set up Lumicore LED controllers"
+  homepage "https://github.com/andyshinn/lumicore-cli"
+{{- if .Version}}
+  version "{{.Version}}"
+{{- end}}
+  license "MIT"
+
+  head do
+    url "https://github.com/andyshinn/lumicore-cli.git", branch: "main"
+
+    depends_on "go" => :build
+  end
+{{- if .Version}}
+
+  on_macos do
+    on_arm do
+      url "{{.URL "macos_arm64"}}"
+      sha256 "{{.SHA256 "macos_arm64"}}"
+    end
+    on_intel do
+      url "{{.URL "macos_amd64"}}"
+      sha256 "{{.SHA256 "macos_amd64"}}"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "{{.URL "linux_arm64"}}"
+      sha256 "{{.SHA256 "linux_arm64"}}"
+    end
+    on_intel do
+      url "{{.URL "linux_amd64"}}"
+      sha256 "{{.SHA256 "linux_amd64"}}"
+    end
+  end
+{{- end}}
+
+  def install
+    if build.head?
+      ENV["CGO_ENABLED"] = "0"
+      ldflags = "-X main.version=#{version} -X main.commit=#{Utils.git_head} -X main.date=#{time.iso8601}"
+      system "go", "build", *std_go_args(ldflags:), "./cmd/lumicore"
+    else
+      bin.install "lumicore"
+      prefix.install "THIRD_PARTY_LICENSES.txt"
+    end
+    generate_completions_from_executable(bin/"lumicore", "completion")
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/lumicore version")
+  end
+end
