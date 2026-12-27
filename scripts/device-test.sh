@@ -67,6 +67,7 @@ restore() {
 # shellcheck disable=SC2329
 restore_config() {
     local now tag
+    sleep 5  # a restart can be on its way, and would lose what is put back until then
     for _ in 1 2 3 4 5; do
         # Another device can have the address now. It must not get the token.
         if [[ $(request info | jq -r .id) != "$id" ]] ||
