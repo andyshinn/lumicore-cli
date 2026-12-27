@@ -14,7 +14,7 @@ import (
 
 const (
 	dialTimeout = 5 * time.Second
-	nameTimeout = discover.Longest // with dialTimeout it is not more than defaultTimeout
+	nameTimeout = discover.Longest
 )
 
 // dial tries IPv4 first and alone: the device has no IPv6 address, and asking for one can take

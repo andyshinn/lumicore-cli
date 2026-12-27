@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"time"
 )
 
 const infoPath = "/info"
@@ -48,7 +49,12 @@ type Info struct {
 
 // Info reads what the device is and how it is doing.
 func (c *Client) Info(ctx context.Context) (Result[Info], error) {
-	answer, err := c.Do(ctx, Request{Method: http.MethodGet, Path: infoPath})
+	return c.InfoWithin(ctx, 0)
+}
+
+// InfoWithin is Info with another Timeout of the request.
+func (c *Client) InfoWithin(ctx context.Context, timeout time.Duration) (Result[Info], error) {
+	answer, err := c.Do(ctx, Request{Method: http.MethodGet, Path: infoPath, Timeout: timeout})
 	if err != nil {
 		return Result[Info]{}, err
 	}

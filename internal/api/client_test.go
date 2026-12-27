@@ -195,7 +195,7 @@ func TestTokenStaysOnTheCheckedConnection(t *testing.T) {
 
 // A .local name can have several addresses, and move to another device while its address is remembered.
 func TestLocalNameGetsTheTokenOnlyAfterTheCheck(t *testing.T) {
-	for name, use := range map[string]func(*testing.T){"system": api.LocalName, "mDNS": api.LocalNameFromNetwork} {
+	for name, use := range map[string]func(*testing.T){"system": api.LocalName, "mDNS": func(t *testing.T) { api.LocalNameFromNetwork(t, 0) }} {
 		t.Run(name, func(t *testing.T) {
 			use(t)
 			d := apitest.New(t)
@@ -391,6 +391,33 @@ func TestUnreachable(t *testing.T) {
 	var network *api.NetworkError
 	if !errors.As(err, &network) || network.Connected || network.Unsure {
 		t.Errorf("got %#v", err)
+	}
+}
+
+// The time for the answer does not include finding the address.
+func TestSlowNameIsNotATimeout(t *testing.T) {
+	api.LocalNameFromNetwork(t, 300*time.Millisecond)
+	d := apitest.New(t)
+	_, port, _ := strings.Cut(d.Host(), ":")
+	c := api.New("lumicore.local:"+port, api.Options{})
+	if _, err := c.Do(t.Context(), api.Request{Method: "GET", Path: "/state", Timeout: 200 * time.Millisecond}); err != nil {
+		t.Error(err)
+	}
+}
+
+// The headers are there in time, and the rest is not.
+func TestTimeoutInTheAnswer(t *testing.T) {
+	d := apitest.New(t)
+	d.Next(func(w http.ResponseWriter, _ apitest.Request) bool {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		time.Sleep(300 * time.Millisecond)
+		return true
+	})
+	_, err := client(d, api.Options{}).Do(t.Context(), api.Request{Method: "GET", Path: "/state", Timeout: 50 * time.Millisecond})
+	var network *api.NetworkError
+	if !errors.As(err, &network) || !network.Timeout {
+		t.Errorf("got %v", err)
 	}
 }
 

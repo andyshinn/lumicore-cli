@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
@@ -113,7 +114,8 @@ type Request struct {
 	// SameDevice: after KeepDevice, the answer must be from the device with ExpectID, as with Auth. For what
 	// a later request with the token depends on.
 	SameDevice bool
-	// Timeout is for one try, with the answer. 0: 15 s.
+	// Timeout is for one try, from the connection to the end of the answer. 0: 15 s. Finding the address and
+	// connecting have limits of their own in dial.go, because a .local name can take long.
 	Timeout time.Duration
 	// Progress is told how many bytes of the body were sent, from 0 again with each try. It is called by
 	// another goroutine, but never after Do has returned.
@@ -197,8 +199,12 @@ func (c *Client) send(ctx context.Context, transport *http.Transport, req Reques
 	if timeout == 0 {
 		timeout = defaultTimeout
 	}
-	limited, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	limited, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	limited = httptrace.WithClientTrace(limited, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) {
+		timer := time.AfterFunc(timeout, func() { cancel(context.DeadlineExceeded) })
+		context.AfterFunc(limited, func() { timer.Stop() })
+	}})
 
 	base := url.URL{Scheme: "http", Host: c.host}
 	var body io.Reader // a type that NewRequest knows, so that it sets the length and can repeat it
@@ -288,7 +294,7 @@ func (c *Client) networkError(ctx context.Context, req Request, err error, timeo
 	case errors.As(err, &network) && network.Timeout():
 		result.Timeout = true
 		if !connected {
-			timeout = min(timeout, dialTimeout)
+			timeout = dialTimeout
 		}
 		text = fmt.Sprintf("no answer within %v", timeout)
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):

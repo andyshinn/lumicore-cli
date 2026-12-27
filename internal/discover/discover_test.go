@@ -278,6 +278,7 @@ func TestBrowse(t *testing.T) {
 
 // The access point passes the questions on after the window. The second device answers a little later.
 func TestLateAnswers(t *testing.T) {
+	t.Parallel()
 	n := fakeNetwork(t, func(n int, _ *dns.Msg) []*dns.Msg {
 		switch n {
 		case 2:
@@ -294,6 +295,26 @@ func TestLateAnswers(t *testing.T) {
 	}
 	if took := time.Since(start); took > 20*time.Second {
 		t.Errorf("goes on for %v after the first device", took)
+	}
+}
+
+// The only device says goodbye within the window, and another one answers after it.
+func TestLateAnswerAfterGoodbye(t *testing.T) {
+	t.Parallel()
+	n := fakeNetwork(t, func(n int, _ *dns.Msg) []*dns.Msg {
+		switch n {
+		case 0:
+			return []*dns.Msg{announce(t, "Desk", "desk.local.", "192.0.2.10", "id="+idA)}
+		case 2:
+			return []*dns.Msg{answer(t, service+" 0 IN PTR Desk."+service)}
+		case 3:
+			return []*dns.Msg{announce(t, "Shelf", "shelf.local.", "192.0.2.11", "id="+idB)}
+		}
+		return nil
+	})
+	got, err := n.browse(t.Context(), 3*pause, time.Minute)
+	if err != nil || len(got) != 1 || got[0].ID != idB {
+		t.Errorf("got %+v, %v", got, err)
 	}
 }
 

@@ -17,7 +17,7 @@ type DeviceDiscoverCmd struct{}
 
 // Help is shown with --help.
 func (*DeviceDiscoverCmd) Help() string {
-	return "Devices are found with mDNS, in 3 seconds, or in up to 10 if none answers sooner. Several can have the same name, and a host name can move from one to " +
+	return "Devices are found with mDNS. This takes 3 seconds, or longer if the first answer comes late, up to 10. Several can have the same name, and a host name can move from one to " +
 		"another: only the ID says which device it is."
 }
 

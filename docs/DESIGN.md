@@ -214,7 +214,7 @@ One package, `internal/api`, is the only code that speaks HTTP to a device.
 
 ### 5.2 Discovery and `.local` names
 
-**`device discover`** asks for `_lumicore._tcp` for 3 s, or for up to 10 s while nobody answers, and shows name, `id`, address, host and version (FW §6.1), with a line to
+**`device discover`** asks for `_lumicore._tcp` for at least 3 s and at most 10 s, and shows name, `id`, address, host and version (FW §6.1), with a line to
 copy for `profile add` for each device.
 
 - The `id` identifies a device. Names and hosts do not: two devices can have the same name, and mDNS then gives one of them a suffix, not
@@ -242,13 +242,15 @@ on Linux: without cgo, Go does not use the system's mDNS there.
 - One with a port of its own, to which devices answer directly. It works if port 5353 is not shared, and should get through the Windows firewall. (unverified)
 - One on the shared port 5353, where devices answer to all. Firewalls on Linux often let only that through. (unverified)
 - Repeating is necessary: in 8 rounds with two boards, single questions were often lost, but both boards had answered within 1.7 s in 7 of them.
-  A run asks three times, so one lost packet cannot make the list empty. A device that has just restarted can still be missing.
+  A run asks at least three times, so one lost packet cannot make the list empty. A device that has just restarted can still be missing.
 - Questions can also be late. After a burst of about 100 mDNS packets per second for a few seconds, multicast questions reached the board and
   three other devices up to 5 s late, all by the same time. The router answered at once, and a Mac in the 5 GHz Wi-Fi heard them within 0.4 s, so they
   probably wait in the access point's 2.4 GHz radio. The board answered questions sent directly to it within 0.3 s. Measured on 2026-12-27: right
   after a burst made for the test, 3 s found the board in 0 of 4 runs, and the longer time in 4 of 4. Its `.local` name took 5.0 to 5.3 s.
-  So `discover` goes on while it has found nothing, and for one more round after the first device. A `.local` name also gets 10 s.
+  So `discover` ends after 3 s only if a device was complete before the question at 2 s. Otherwise it goes on until it has asked once more after the
+  first complete device, or until 10 s: a first answer at 2.5 s ends it at 4 s, and with none it asks ten times. A `.local` name also gets 10 s.
   If one device answers in time and another one does not, the other one is still missing.
+- The time limit of a request starts when it is connected. Finding the address of a `.local` name (10 s) and connecting (5 s) have their own.
 - There are no questions over IPv6, because the firmware has no IPv6 address.
 - Answers from outside of the networks of this computer are dropped (RFC 6762 §11).
 

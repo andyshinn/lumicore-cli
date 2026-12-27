@@ -67,6 +67,8 @@ func (n *network) browse(ctx context.Context, window, longest time.Duration) ([]
 	questions := func() []dns.Question {
 		if len(found.devices(func(string, ...any) {})) > 0 {
 			rounds++
+		} else {
+			rounds = 0 // the only one has said goodbye
 		}
 		// After the first device there is one more round for others: what delays one delays all.
 		if rounds > 1 && time.Since(start) >= window {

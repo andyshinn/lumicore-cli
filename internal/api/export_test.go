@@ -25,11 +25,12 @@ func LocalName(t *testing.T) {
 	}}
 }
 
-// LocalNameFromNetwork is the same with an answer from mDNS.
-func LocalNameFromNetwork(t *testing.T) {
+// LocalNameFromNetwork is the same with an answer from mDNS, after a while.
+func LocalNameFromNetwork(t *testing.T, after time.Duration) {
 	before := localNames
 	t.Cleanup(func() { localNames = before })
 	localNames = &resolver{system: noName, mdns: func(context.Context, string) (netip.Addr, time.Duration, error) {
+		time.Sleep(after)
 		return home, time.Minute, nil
 	}}
 }

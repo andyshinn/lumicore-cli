@@ -1,11 +1,11 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"runtime"
 	"time"
 
+	"github.com/andyshinn/lumicore-cli/internal/api"
 	"github.com/andyshinn/lumicore-cli/internal/output"
 	"github.com/andyshinn/lumicore-cli/internal/profile"
 )
@@ -38,16 +38,15 @@ func (*VersionCmd) Run(app *App) error {
 		return err
 	}
 	if client != nil {
-		ctx, cancel := context.WithTimeout(app.Ctx, 5*time.Second)
-		defer cancel()
-		info, err := client.Info(ctx)
+		info, err := client.InfoWithin(app.Ctx, 5*time.Second)
+		var network *api.NetworkError
 		switch {
 		case err == nil:
 			firmware = info.Value.Version
 			result.Device = map[string]string{"host": client.Host(), "id": info.Value.ID, "version": firmware}
 		case app.Ctx.Err() != nil:
 			return err
-		case ctx.Err() != nil:
+		case errors.As(err, &network) && network.Timeout:
 			app.Out.Warn("no firmware version: %s does not answer", client.Host())
 		default:
 			app.Out.Warn("no firmware version: %s", explain(err).Message)
