@@ -115,7 +115,7 @@ func (a *App) ChangeProfiles(change func(*profile.File) error) (*profile.File, e
 	if err != nil {
 		return nil, err
 	}
-	known, err := profile.Change(seen.Path(), change)
+	known, err := profile.Change(a.Ctx, seen.Path(), change)
 	if err != nil {
 		return nil, err
 	}

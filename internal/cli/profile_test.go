@@ -1,15 +1,20 @@
 package cli
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andyshinn/lumicore-cli/internal/apitest"
 	"github.com/andyshinn/lumicore-cli/internal/output"
+	"github.com/andyshinn/lumicore-cli/internal/profile"
 )
 
 // tokenFile makes a file for --token-file.
@@ -101,6 +106,35 @@ func TestProfileChangedMeanwhile(t *testing.T) {
 				t.Errorf("stored: %s", s.readConfig())
 			}
 		})
+	}
+}
+
+func TestProfileDeleteIsInterrupted(t *testing.T) {
+	s := newSession(t)
+	const before = "[profiles.desk]\nhost = \"a\"\n"
+	s.writeConfig(before)
+	path, err := filepath.EvalSymlinks(s.configFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	exit := make(chan int, 1)
+	// The other process, which has the lock while this one gets Ctrl-C.
+	_, err = profile.Change(t.Context(), path, func(*profile.File) error {
+		go func() {
+			var out, err bytes.Buffer
+			exit <- Main(ctx, []string{"profile", "delete", "desk", "--yes"}, s.streams(&out, &err))
+		}()
+		time.Sleep(100 * time.Millisecond)
+		cancel()
+		if got := <-exit; got != output.ExitInterrupted {
+			t.Errorf("exit code %d", got)
+		}
+		return errors.New("change nothing")
+	})
+	if err == nil || s.readConfig() != before {
+		t.Errorf("got %v, and the file is %s", err, s.readConfig())
 	}
 }
 

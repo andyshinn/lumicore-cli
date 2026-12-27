@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -191,7 +192,7 @@ func TestSaveThroughLink(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skip(err)
 	}
-	if _, err := Change(link, func(f *File) error { return f.Delete("desk") }); err != nil {
+	if _, err := Change(t.Context(), link, func(f *File) error { return f.Delete("desk") }); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -212,7 +213,7 @@ func TestChange(t *testing.T) {
 	var all sync.WaitGroup
 	for i := range 20 {
 		all.Go(func() {
-			if _, err := Change(path, func(f *File) error { f.Put(Profile{Name: strconv.Itoa(i), Host: "a"}); return nil }); err != nil {
+			if _, err := Change(t.Context(), path, func(f *File) error { f.Put(Profile{Name: strconv.Itoa(i), Host: "a"}); return nil }); err != nil {
 				t.Error(err)
 			}
 		})
@@ -224,7 +225,7 @@ func TestChange(t *testing.T) {
 	}
 
 	failed := errors.New("no")
-	if _, err := Change(path, func(f *File) error { _ = f.Delete("1"); return failed }); !errors.Is(err, failed) {
+	if _, err := Change(t.Context(), path, func(f *File) error { _ = f.Delete("1"); return failed }); !errors.Is(err, failed) {
 		t.Errorf("got %v", err)
 	}
 	if f, _ = Load(path); len(f.Names()) != 20 {
@@ -234,19 +235,41 @@ func TestChange(t *testing.T) {
 
 func TestChangeWaitsForTheLock(t *testing.T) {
 	path := write(t, example)
-	unlock, err := lock(path + ".lock")
+	unlock, err := lock(t.Context(), path+".lock")
 	if err != nil {
 		t.Fatal(err)
 	}
 	before := lockTimeout
 	lockTimeout = 50 * time.Millisecond
 	defer func() { lockTimeout = before }()
-	if _, err := Change(path, func(*File) error { t.Error("it ran"); return nil }); err == nil {
+	if _, err := Change(t.Context(), path, func(*File) error { t.Error("it ran"); return nil }); err == nil {
 		t.Error("no error")
 	}
 	unlock()
-	if _, err := Change(path, func(*File) error { return nil }); err != nil {
+	if _, err := Change(t.Context(), path, func(*File) error { return nil }); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestChangeIsCanceled(t *testing.T) {
+	path := write(t, example)
+	unlock, err := lock(t.Context(), path+".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	if _, err := Change(ctx, path, func(*File) error { t.Error("it ran"); return nil }); !errors.Is(err, context.Canceled) {
+		t.Errorf("while waiting: got %v", err)
+	}
+	unlock()
+
+	ctx, cancel = context.WithCancel(t.Context())
+	if _, err := Change(ctx, path, func(f *File) error { cancel(); return f.Delete("desk") }); !errors.Is(err, context.Canceled) {
+		t.Errorf("before saving: got %v", err)
+	}
+	if text, _ := os.ReadFile(path); string(text) != example {
+		t.Errorf("the file was changed: %s", text)
 	}
 }
 

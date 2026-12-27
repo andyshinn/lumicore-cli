@@ -76,8 +76,11 @@ func complete(value json.RawMessage, t reflect.Type) bool {
 				name = field.Name
 			}
 			inner, found := fields[name]
-			optional := field.Type.Kind() == reflect.Pointer || strings.Contains(options, "omitempty")
-			if !found && !optional || found && !complete(inner, field.Type) {
+			if !found || string(inner) == "null" {
+				if field.Type.Kind() != reflect.Pointer && !strings.Contains(options, "omitempty") {
+					return false
+				}
+			} else if !complete(inner, field.Type) {
 				return false
 			}
 		}

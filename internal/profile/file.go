@@ -2,6 +2,7 @@
 package profile
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -216,15 +217,15 @@ func (f *File) Delete(name string) error {
 }
 
 // Change reads the file, lets change edit it, and writes it, while no other process can do the same. If
-// change fails, nothing is written. Ask questions and the device before, because others wait.
-func Change(path string, change func(*File) error) (*File, error) {
+// change fails or ctx ends, nothing is written. Ask questions and the device before, because others wait.
+func Change(ctx context.Context, path string, change func(*File) error) (*File, error) {
 	if target, err := filepath.EvalSymlinks(path); err == nil {
 		path = target // keep the link that people have for their dotfiles
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	unlock, err := lock(path + ".lock")
+	unlock, err := lock(ctx, path+".lock")
 	if err != nil {
 		return nil, err
 	}
@@ -236,17 +237,20 @@ func Change(path string, change func(*File) error) (*File, error) {
 	if err := change(f); err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return f, f.save()
 }
 
 // lock waits for the lock on a file, which is made if needed. The file stays: deleting it could give two
 // processes a lock each. The system frees the lock if the process ends.
-func lock(path string) (unlock func(), err error) {
+func lock(ctx context.Context, path string) (unlock func(), err error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	for end := time.Now().Add(lockTimeout); ; time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(lockTimeout); ; {
 		locked, err := tryLock(file)
 		if locked {
 			return func() { _ = file.Close() }, nil // this frees it
@@ -257,6 +261,12 @@ func lock(path string) (unlock func(), err error) {
 		if err != nil {
 			_ = file.Close()
 			return nil, fmt.Errorf("cannot lock %s: %w", path, err)
+		}
+		select {
+		case <-ctx.Done():
+			_ = file.Close()
+			return nil, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
 		}
 	}
 }
