@@ -35,17 +35,17 @@ func (i *Image) Bytes() (size int64) {
 var chips = map[string]struct {
 	id         uint16 // in the header of an image
 	bootloader int64
+	freqs      map[string]byte // the codes in the header. The library knows no others
 }{
-	"esp32":   {0, 0x1000},
-	"esp32s3": {9, 0},
+	"esp32":   {0, 0x1000, map[string]byte{"40m": 0, "26m": 1, "20m": 2, "80m": 0xf}},
+	"esp32s3": {9, 0, map[string]byte{"40m": 0, "20m": 2, "80m": 0xf}},
 }
 
 const tableOffset = 0x8000
 
-// The codes in the header of an image, which are the same for these chips.
+// More codes in that header, which are the same for these chips.
 var (
 	modeCodes = map[string]byte{"qio": 0, "qout": 1, "dio": 2, "dout": 3}
-	freqCodes = map[string]byte{"40m": 0, "26m": 1, "20m": 2, "80m": 0xf}
 	sizeCodes = map[string]byte{"1MB": 0, "2MB": 1, "4MB": 2, "8MB": 3, "16MB": 4, "32MB": 5, "64MB": 6, "128MB": 7}
 )
 
@@ -80,10 +80,10 @@ func (i *Image) check(model string) error {
 		return &Error{Code: "wrong_chip", Message: fmt.Sprintf("this program cannot install firmware on the chip %s", model)}
 	}
 	mode, knownMode := modeCodes[i.Mode]
-	freq, knownFreq := freqCodes[i.Freq]
+	freq, knownFreq := chip.freqs[i.Freq]
 	size, knownSize := sizeCodes[i.Size]
 	if !knownMode || !knownFreq || !knownSize {
-		return bad("its flash settings are not valid: %q, %q, %q", i.Mode, i.Freq, i.Size)
+		return bad("its flash settings are not valid for the %s: %q, %q, %q", model, i.Mode, i.Freq, i.Size)
 	}
 	if i.MinFlashSize < 1<<20<<size {
 		return bad("it is made for %s of flash, but asks for less", i.Size)

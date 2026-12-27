@@ -39,7 +39,7 @@ func fakePort(ports *[]serial.Port, dialed *[]string) *openPort {
 			return silent{}, nil
 		},
 	}
-	o.board, _ = o.find()
+	o.board = serial.Find(o.name, o.ports)
 	return o
 }
 

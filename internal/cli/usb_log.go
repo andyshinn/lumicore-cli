@@ -29,7 +29,7 @@ func (c *USBTokenCmd) Run(app *App) error {
 	if err != nil {
 		return err
 	}
-	conn, err := app.env.USB.Open(port)
+	conn, err := openBoard(app, port)
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func (c *USBLogCmd) Run(app *App) error {
 	if err != nil {
 		return err
 	}
-	conn, err := app.env.USB.Open(port)
+	conn, err := openBoard(app, port)
 	if err != nil {
 		return err
 	}

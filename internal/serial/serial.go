@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"regexp"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -49,6 +51,9 @@ type Conn struct {
 	open  func(port string) (Line, error)
 	split splitter
 	queue []Event
+
+	check   func() error // that it is still the same board, when the port was opened again
+	station string       // from the log
 }
 
 // Open opens a port without resetting the board.
@@ -60,17 +65,34 @@ func OpenWith(port string, open func(string) (Line, error)) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Conn{port: port, line: line, open: open}
+	c := &Conn{port: port, line: line, open: open, check: func() error { return nil }}
 	c.split.restart() // it can be in the middle of a line
 	return c, nil
 }
 
+// Expect lets the connection fail if another board takes the port. It also checks now. Call it before sending
+// anything secret.
+func (c *Conn) Expect(board Port, ports func() ([]Port, error)) error {
+	c.check = func() error { return board.Check(ports) }
+	return c.check()
+}
+
+// Station is the id of the device, from the line of the log in which ESP-IDF tells its address in Wi-Fi. It is
+// empty if that line was not seen, and must not be relied on to be there.
+func (c *Conn) Station() string { return c.station }
+
 // OpenAgain is open for a port that can be gone for some seconds, because the board has just started.
-func OpenAgain(ctx context.Context, port string, open func(string) (*Conn, error)) (*Conn, error) {
+func OpenAgain(ctx context.Context, board Port, ports func() ([]Port, error), open func(string) (*Conn, error)) (*Conn, error) {
 	for end := time.Now().Add(reopenTime); ; {
-		conn, err := open(port)
-		if err == nil || time.Now().After(end) {
-			return conn, err
+		conn, err := open(board.Name)
+		if err == nil {
+			if err = conn.Expect(board, ports); err == nil {
+				return conn, nil
+			}
+			_ = conn.Close()
+		}
+		if isChanged(err) || time.Now().After(end) {
+			return nil, err
 		}
 		if err := sleep(ctx, reopenWait); err != nil {
 			return nil, err
@@ -142,6 +164,11 @@ func (c *Conn) Next(ctx context.Context, wait time.Duration) (Event, error) {
 		if len(c.queue) > 0 {
 			event := c.queue[0]
 			c.queue = c.queue[1:]
+			if line, ok := event.(LogLine); ok {
+				if found := stationFormat.FindStringSubmatch(line.raw); found != nil {
+					c.station = strings.ReplaceAll(found[1], ":", "")
+				}
+			}
 			return event, nil
 		}
 		if wait > 0 && time.Now().After(end) {
@@ -166,12 +193,29 @@ func (c *Conn) reopen(ctx context.Context, cause error) error {
 		if err := sleep(ctx, reopenWait); err != nil {
 			return err
 		}
-		if line, err := c.open(c.port); err == nil {
-			c.line = line
-			return nil
+		line, err := c.open(c.port)
+		if err != nil {
+			continue
 		}
+		if err := c.check(); err != nil {
+			_ = line.Close()
+			if isChanged(err) {
+				return err
+			}
+			continue
+		}
+		c.line = line
+		return nil
 	}
 	return &Error{Port: c.port, Code: "port_lost", Message: fmt.Sprintf("the connection to %s is lost: %v", c.port, cause)}
+}
+
+// ESP-IDF 6.1: "I (1065) wifi:mode : sta (01:02:a3:04:0a:bc) + softAP (...)".
+var stationFormat = regexp.MustCompile(`wifi:mode : .*\bsta \(([0-9a-f]{2}(?::[0-9a-f]{2}){5})\)`)
+
+func isChanged(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Code == "port_changed"
 }
 
 func (c *Conn) write(data []byte) error {

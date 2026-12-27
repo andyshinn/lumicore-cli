@@ -20,4 +20,5 @@ I (787) storage: Loaded /fs/config.json
 W (823) storage: GPIO12 is a strapping pin: hardware on it can block booting
 I (824) main: API token: [hidden]
 I (876) light: 60 LEDs on GPIO16, FastLED driver RMT
+I (1065) wifi:mode : sta (01:02:a3:04:0a:bc)
 I (1073) wifi:Set ps type: 0, coexist: 0

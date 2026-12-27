@@ -34,6 +34,20 @@ type usbPort struct {
 	Port string `help:"Serial port, if there are several ($$LUMICORE_PORT)." placeholder:"PORT"`
 }
 
+// openBoard opens a port, and makes sure that the board on it stays the same.
+func openBoard(app *App, port string) (*serial.Conn, error) {
+	board := serial.Find(port, app.env.USB.Ports)
+	conn, err := app.env.USB.Open(port)
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.Expect(board, app.env.USB.Ports); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
 // noDevice refuses the options for a device in the network. With --host somebody means that device, and the
 // board on the port can be another one.
 func noDevice(app *App) error {

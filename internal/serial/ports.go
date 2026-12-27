@@ -1,6 +1,7 @@
 package serial
 
 import (
+	"io/fs"
 	"slices"
 	"strings"
 )
@@ -19,6 +20,35 @@ func Ports() ([]Port, error) {
 	ports, err := listPorts()
 	slices.SortFunc(ports, func(a, b Port) int { return strings.Compare(a.Name, b.Name) })
 	return ports, err
+}
+
+// Find returns what is known about a port. Without anything, only its name is set.
+func Find(name string, ports func() ([]Port, error)) Port {
+	all, _ := ports()
+	if i := slices.IndexFunc(all, func(p Port) bool { return p.Name == name }); i >= 0 {
+		return all[i]
+	}
+	return Port{Name: name}
+}
+
+// Check fails if another board has the port now, or none. It only can if the system tells the USB ID, and boards
+// with the same USB chip often have no serial number, so they look the same.
+func (p Port) Check(ports func() ([]Port, error)) error {
+	if p.VID == "" {
+		return nil
+	}
+	switch now := Find(p.Name, ports); {
+	case now.VID == "":
+		return Explain(p.Name, fs.ErrNotExist)
+	case now != p:
+		return Changed(p.Name)
+	}
+	return nil
+}
+
+// Changed is the error for another board on a port.
+func Changed(port string) error {
+	return &Error{Port: port, Code: "port_changed", Message: "another board is on the port " + port + " now"}
 }
 
 // macPorts chooses from the names in /dev. Without cgo, macOS tells nothing else about them.

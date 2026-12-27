@@ -10,10 +10,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 
@@ -97,20 +95,8 @@ type openPort struct {
 
 func newPort(name string) *openPort {
 	o := &openPort{name: name, ports: serial.Ports, dial: driver.Open}
-	o.board, _ = o.find()
+	o.board = serial.Find(name, o.ports)
 	return o
-}
-
-func (o *openPort) find() (serial.Port, bool) {
-	ports, err := o.ports()
-	if err != nil {
-		return serial.Port{}, false
-	}
-	i := slices.IndexFunc(ports, func(p serial.Port) bool { return p.Name == o.name })
-	if i < 0 {
-		return serial.Port{}, false
-	}
-	return ports[i], true
 }
 
 // usbPorts is what the library may know about USB: only the chosen port. If it saw others, it could take one
@@ -130,19 +116,12 @@ func (o *openPort) open(name string, mode *driver.Mode) (driver.Port, error) {
 	if o.closed {
 		return nil, context.Canceled
 	}
-	changed := &serial.Error{
-		Port: o.name, Code: "port_changed", Message: fmt.Sprintf("another board is on the port %s now", o.name),
-	}
 	if name != o.name {
-		return nil, changed
+		return nil, serial.Changed(o.name)
 	}
-	if o.port != nil && o.board.VID != "" {
-		now, found := o.find()
-		if !found {
-			return nil, serial.Explain(name, fs.ErrNotExist)
-		}
-		if now != o.board {
-			return nil, changed
+	if o.port != nil {
+		if err := o.board.Check(o.ports); err != nil {
+			return nil, err
 		}
 	}
 	port, err := o.dial(name, mode)

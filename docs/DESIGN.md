@@ -264,7 +264,7 @@ Not tried: ESP32-S3, Windows and Linux.
 - All parts, offsets and flash settings come from `manifest.json`, never from constants here. Each file's SHA-256 is checked first.
 - **Before anything is erased** the CLI checks the bytes of the parts, whatever the manifest says about them:
   - There are exactly the four parts `bootloader`, `partition-table`, `otadata` and `app`, at places where the chip finds them.
-  - The headers of bootloader and app are for this chip, with the flash settings of the manifest.
+  - The headers of bootloader and app are for this chip, with the flash settings of the manifest, which the library must know for this chip.
   - OTA data and app are in their own partitions, and no part touches another one, such as NVS or LittleFS. All partitions fit into `min_flash_size`, and that
     into the flash of the board. A flash of unknown size is refused.
   - It knows the chips `esp32` and `esp32s3`. Firmware for another one needs a new version of the CLI.
@@ -311,6 +311,10 @@ Not tried: ESP32-S3, Windows and Linux.
   left out with `--skip flash,wifi,profile`, and a failure says which command goes on from there.
   - What can be asked before the work starts is asked then: the name of the profile, and erase or keep. In a script everything that is missing is
     an error before the board is touched.
+  - **The password only goes to the same board.** When the port is opened again after the loader, its USB ID and serial number must be those from the start,
+    if the system tells them. That is not so on macOS, and USB chips such as the CH340 often have no serial number. So the CLI also compares the `id` from the chip with
+    the address that ESP-IDF writes into the log (`wifi:mode : sta (...)`, also written by an erased classic ESP32). What remains: without a USB ID or serial number, and if that line was missed,
+    a board that takes the same port name within these seconds, and runs Lumicore, would get the password. The token is safe also then.
   - After flashing it does not reset the board, because the first start makes the file system. It waits up to a minute for an answer, and takes the token from the
     line that comes 10 s after the start. The port can be gone for up to 10 s.
   - The `id` from the chip must be the one at the new address before that gets the token. The firmware does not tell its `id` on the port, so with

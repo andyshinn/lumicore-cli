@@ -58,6 +58,10 @@ type Board struct {
 	// Block holds the loader up in the step Fail until the channel is closed.
 	Block chan struct{}
 
+	USB   serial.Port // what the system tells about it. Its name is always Port
+	After serial.Port // the same after the loader has started the firmware, if it is set
+	ID    string      // that the firmware shows in the log
+
 	Gone int // so many times the port cannot be opened after the loader has started the firmware
 	Deaf int // so many requests get no answer
 
@@ -76,7 +80,7 @@ type Board struct {
 // New makes a board with a running firmware that is in no network.
 func New() *Board {
 	return &Board{
-		Token: Token, Firmware: "Lumicore", Host: "192.0.2.10", Password: "correct horse",
+		Token: Token, ID: ID, Firmware: "Lumicore", Host: "192.0.2.10", Password: "correct horse",
 		Networks: []serial.Network{
 			{SSID: "Far", RSSI: -80, Secured: true}, {SSID: "Example", RSSI: -60, Secured: true},
 			{SSID: "", RSSI: -40, Secured: true}, {SSID: "Example", RSSI: -50, Secured: true},
@@ -108,7 +112,16 @@ func (b *Board) Unplug(reads int) {
 }
 
 // Ports lists the port of the board.
-func (b *Board) Ports() ([]serial.Port, error) { return []serial.Port{{Name: Port}}, nil }
+func (b *Board) Ports() ([]serial.Port, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	port := b.USB
+	if b.started && b.After != (serial.Port{}) {
+		port = b.After
+	}
+	port.Name = Port
+	return []serial.Port{port}, nil
+}
 
 // Open opens its port, as serial.Open.
 func (b *Board) Open(port string) (*serial.Conn, error) { return serial.OpenWith(port, b.open) }
@@ -142,6 +155,8 @@ func (b *Board) start() {
 			text = strings.ReplaceAll(text, "API token: TOKEN", "no token")
 		}
 		text = strings.ReplaceAll(text, "TOKEN", b.Token)
+		mac, _ := hex.DecodeString(b.ID)
+		text = strings.ReplaceAll(text, "STATION", net.HardwareAddr(mac).String())
 		b.out = append(b.out, strings.ReplaceAll(text, "\n", "\r\n")...)
 	}
 }

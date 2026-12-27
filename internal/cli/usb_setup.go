@@ -136,7 +136,8 @@ func (s *setup) askName(name string) (err error) {
 
 func (s *setup) work() (*setupResult, error) {
 	result := &setupResult{Port: s.port}
-	started := false // by the loader, just now
+	board := serial.Find(s.port, s.app.env.USB.Ports) // before the loader, which lets the port go
+	started := false                                  // by the loader, just now
 	switch {
 	case !s.skips(stepFlash):
 		installed, err := install(s.app, s.port, s.release, s.erase)
@@ -153,7 +154,7 @@ func (s *setup) work() (*setupResult, error) {
 		}
 		result.ID, started = id, true
 	}
-	conn, err := serial.OpenAgain(s.app.Ctx, s.port, s.app.env.USB.Open)
+	conn, err := serial.OpenAgain(s.app.Ctx, board, s.app.env.USB.Ports, s.app.env.USB.Open)
 	if err != nil {
 		return nil, s.goOn(err, stepFlash)
 	}
@@ -174,6 +175,10 @@ func (s *setup) work() (*setupResult, error) {
 		return nil, s.goOn(err, stepFlash)
 	}
 	result.Version = device.Version
+	// Before it gets the password. The system often cannot tell two boards apart, but their logs can.
+	if id := conn.Station(); id != "" && result.ID != "" && id != result.ID {
+		return nil, s.goOn(serial.Changed(s.port), stepFlash)
+	}
 	if result.Host, err = s.network(conn); err != nil {
 		return nil, s.goOn(err, stepFlash)
 	}

@@ -213,6 +213,41 @@ func TestIdentifyDoesNotReset(t *testing.T) {
 	}
 }
 
+func TestAnotherBoardTakesThePort(t *testing.T) {
+	b := usbtest.New()
+	b.USB = serial.Port{VID: "303a", PID: "1001", Serial: "A"}
+	conn := open(t, b)
+	if err := conn.Expect(serial.Find(usbtest.Port, b.Ports), b.Ports); err != nil {
+		t.Fatal(err)
+	}
+	b.Unplug(1)
+	if _, err := conn.Identify(t.Context(), time.Second); err != nil {
+		t.Errorf("the same board is back: %v", err)
+	}
+	b.USB.Serial = "B"
+	b.Unplug(1)
+	var e *serial.Error
+	if _, err := conn.Join(t.Context(), "Example", b.Password); !errors.As(err, &e) || e.Code != "port_changed" {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestStation(t *testing.T) {
+	for line, want := range map[string]string{
+		"I (1065) wifi:mode : sta (d0:ef:76:00:00:01)":                              "d0ef76000001",
+		"I (1065) wifi:mode : sta (d0:ef:76:00:00:01) + softAP (d0:ef:76:00:00:02)": "d0ef76000001",
+		"I (1065) wifi:mode : softAP (d0:ef:76:00:00:02)":                           "",
+	} {
+		b := usbtest.New()
+		conn := open(t, b)
+		b.Say("\n" + line + "\n")
+		lines(t, conn)
+		if got := conn.Station(); got != want {
+			t.Errorf("%s: got %q", line, got)
+		}
+	}
+}
+
 func TestInterrupted(t *testing.T) {
 	b := usbtest.New()
 	conn := open(t, b)

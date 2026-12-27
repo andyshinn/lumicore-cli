@@ -349,6 +349,31 @@ func TestUSBSetupWaitsForTheFirstStart(t *testing.T) {
 	}
 }
 
+// Another board with the port's name must not get the password, nor another device the token.
+func TestUSBSetupAnotherBoardTakesThePort(t *testing.T) {
+	for name, change := range map[string]func(*usbtest.Board){
+		"USB ID": func(b *usbtest.Board) {
+			b.USB = serial.Port{VID: "303a", PID: "1001", Serial: "A"}
+			b.After = serial.Port{VID: "303a", PID: "1001", Serial: "B"}
+		},
+		"log": func(b *usbtest.Board) { b.ID = "ffffffffffff" }, // as on macOS, or with a USB chip without a serial number
+	} {
+		for _, skip := range []string{"profile", "flash"} {
+			s, b, d := ready(t)
+			change(b)
+			s.fails(output.ExitUnreachable, "port_changed", "usb", "setup", "--skip", skip, "--name", "desk", "--ssid", "Example",
+				"--keep", "--dir", usbtest.Release(t, nil))
+			if strings.Contains(b.Did(), "join") || len(d.Requests()) != 0 {
+				t.Errorf("%s, without %s: steps: %s", name, skip, b.Did())
+			}
+		}
+	}
+	// The same board is taken.
+	s, b, _ := ready(t)
+	b.USB = serial.Port{VID: "303a", PID: "1001", Serial: "A"}
+	s.must("usb", "setup", "--skip", "flash", "--name", "desk", "--ssid", "Example")
+}
+
 func TestUSBSetupCanceledAfterErasing(t *testing.T) {
 	s, b, _ := ready(t)
 	s.terminal, s.input = true, ""

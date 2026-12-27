@@ -271,6 +271,18 @@ func TestBadImages(t *testing.T) {
 	if err := chip.Check(s3); err != nil {
 		t.Errorf("S3: %v", err)
 	}
+	slow, _, err := image(t, "esp32s3", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow.Freq = "26m" // a classic ESP32 has that, and the library knows it only there
+	for _, part := range []int{0, 3} {
+		slow.Parts[part].Data = bytes.Clone(slow.Parts[part].Data)
+		slow.Parts[part].Data[3] = 0x31
+	}
+	if err := chip.Write(t.Context(), slow, func(int64) {}); code(err) != "bad_release" || b.Did() != "loader" {
+		t.Errorf("S3 with 26m: %v, steps: %s", err, b.Did())
+	}
 	s3.MinFlashSize = 4 << 20
 	if err := chip.Check(s3); code(err) != "bad_release" {
 		t.Errorf("S3 with a minimum of 4 MB: %v", err)
