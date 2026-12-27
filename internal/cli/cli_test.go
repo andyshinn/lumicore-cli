@@ -1,0 +1,230 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/alecthomas/kong"
+
+	"github.com/andyshinn/lumicore-cli/internal/api"
+	"github.com/andyshinn/lumicore-cli/internal/apitest"
+	"github.com/andyshinn/lumicore-cli/internal/output"
+)
+
+// commands returns the built commands and the stubs, as arguments.
+func commands(t *testing.T) (built, stubs []string) {
+	t.Helper()
+	parser, err := kong.New(&grammar{}, kong.Name("lumicore"), kong.PostBuild(hideStubs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leaf := range parser.Model.Leaves(false) {
+		name := strings.TrimPrefix(leaf.Path(), "lumicore ")
+		if leaf.Help == notBuilt {
+			stubs = append(stubs, name)
+		} else {
+			built = append(built, name)
+		}
+	}
+	return built, stubs
+}
+
+// The help of each command. That of nouns and of the program follows from it, and would only make
+// branches conflict.
+func TestHelp(t *testing.T) {
+	t.Setenv("COLUMNS", "80")
+	built, _ := commands(t)
+	for _, name := range built {
+		name, _, _ = strings.Cut(name, " <") // without the arguments
+		r := newSession(t).must(append(strings.Fields(name), "--help")...)
+		compare(t, "help/"+strings.ReplaceAll(name, " ", "_"), r.out)
+	}
+}
+
+func TestStubsAreNotInHelp(t *testing.T) {
+	_, stubs := commands(t)
+	help := newSession(t).must("--help").out
+	for _, stub := range stubs {
+		name, _, _ := strings.Cut(stub, " [")
+		if strings.Contains(help, "\n  "+name) {
+			t.Errorf("%s is in the help:\n%s", name, help)
+		}
+		r := newSession(t).fails(output.ExitUsage, "not_built", append(strings.Fields(name), "x", "--flag", "-p", "a=1")...)
+		if !strings.Contains(r.err, "lumicore "+name) {
+			t.Errorf("%s: %s", name, r.err)
+		}
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	d := apitest.New(t)
+	for _, args := range [][]string{
+		{}, {"nope"}, {"state"}, {"state", "get", "x"}, {"state", "set"}, {"state", "set", "--transition-ms", "1"},
+		{"state", "set", "--power", "maybe"}, {"state", "set", "--power="}, {"state", "set", "--brightness", "256"},
+		{"state", "set", "--brightness", "101%"}, {"state", "set", "--fps", "x"}, {"state", "get", "--host="},
+		{"state", "get", "--profile", ""}, {"state", "get", "--token-file="}, {"state", "get", "--host", "a", "--profile", "b"},
+	} {
+		on(t, d).fails(output.ExitUsage, "usage", args...)
+	}
+	if n := len(d.Requests()); n != 0 {
+		t.Errorf("%d requests were sent", n)
+	}
+}
+
+func TestTokenHasNoFlag(t *testing.T) {
+	for _, args := range [][]string{{"--token", apitest.Token}, {"--token=" + apitest.Token}} {
+		newSession(t).fails(output.ExitUsage, "usage", append([]string{"state", "get"}, args...)...) // checks for the token
+	}
+}
+
+func TestExitCodes(t *testing.T) {
+	newSession(t).fails(output.ExitUsage, "no_host", "state", "set", "--power", "off")
+
+	d := apitest.New(t)
+	answer := func(status int, code string) apitest.Fault {
+		return apitest.Answer(status, nil, `{"error":{"code":"`+code+`","message":"m"}}`)
+	}
+	d.Next(answer(401, "unauthorized"), answer(400, "out_of_range"), answer(412, "config_changed"),
+		apitest.Answer(302, http.Header{"Location": {"/"}}, ""), apitest.Answer(200, nil, "<html>"))
+	on(t, d).fails(output.ExitToken, "unauthorized", "state", "get")
+	on(t, d).fails(output.ExitRefused, "out_of_range", "state", "get")
+	on(t, d).fails(output.ExitConflict, "config_changed", "state", "get")
+	on(t, d).fails(output.ExitError, "redirect", "state", "get")
+	on(t, d).fails(output.ExitError, "bad_answer", "state", "get")
+
+	d.Stop()
+	on(t, d).fails(output.ExitUnreachable, "unreachable", "state", "get")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var out, err bytes.Buffer
+	if exit := Main(ctx, []string{"state", "get"}, on(t, apitest.New(t)).streams(&out, &err)); exit != output.ExitInterrupted {
+		t.Errorf("interrupted: exit code %d", exit)
+	}
+}
+
+func TestJSONFromEnv(t *testing.T) {
+	s := on(t, apitest.New(t))
+	for value, want := range map[string]bool{"1": true, "true": true, "0": false, "": false} {
+		s.env["LUMICORE_JSON"] = value
+		if got := json.Valid([]byte(s.must("state", "get").out)); got != want {
+			t.Errorf("%q: JSON is %v", value, got)
+		}
+	}
+	s.env["LUMICORE_JSON"] = "1"
+	if json.Valid([]byte(s.must("state", "get", "--json=false").out)) {
+		t.Error("the flag does not win")
+	}
+}
+
+func TestDebug(t *testing.T) {
+	d := apitest.New(t)
+	s := on(t, d)
+	s.env["LUMICORE_TOKEN"] = apitest.Token
+	if r := s.must("state", "get", "--debug"); !strings.Contains(r.err, "debug: > GET http://"+d.Host()+"/api/v1/state") {
+		t.Errorf("got %s", r.err)
+	}
+}
+
+// app makes what a command would get, for parts that no command of its own shows yet.
+func (s *session) app(globals Globals) (*App, *bytes.Buffer) {
+	var out bytes.Buffer
+	env := s.streams(&out, &out)
+	return &App{Globals: &globals, Ctx: s.t.Context(), Out: output.New(env.Streams, false), env: env}, &out
+}
+
+func TestTokenGoesOnlyToItsDevice(t *testing.T) {
+	desk, other := apitest.New(t), apitest.New(t)
+	s := newSession(t)
+	s.writeConfig(`default = "desk"
+[profiles.desk]
+host = "` + desk.Host() + `"
+token = "` + apitest.Token + `"
+id = "0102a3040abc"
+`)
+
+	for name, choose := range map[string]func(*Globals){
+		"--host":        func(g *Globals) { g.Host = other.Host() },
+		"LUMICORE_HOST": func(*Globals) { s.env["LUMICORE_HOST"] = other.Host() },
+	} {
+		var g Globals
+		choose(&g)
+		app, _ := s.app(g)
+		if _, err := app.TokenClient(); !errors.Is(err, api.ErrNoToken) {
+			t.Errorf("%s: got %v", name, err)
+		}
+		client, err := app.Client()
+		if err != nil || client.Host() != other.Host() || client.HasToken() {
+			t.Errorf("%s: has a token: %v", name, err)
+		}
+		delete(s.env, "LUMICORE_HOST")
+	}
+
+	app, _ := s.app(Globals{Debug: true})
+	client, err := app.TokenClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.CheckToken(t.Context()); err != nil {
+		t.Error(err)
+	}
+
+	// Now another device has the address.
+	desk.Update(func(d *apitest.Device) { d.Info.ID = "ffffffffffff" })
+	before := len(desk.Requests())
+	app, shown := s.app(Globals{Debug: true})
+	if client, err = app.TokenClient(); err != nil {
+		t.Fatal(err)
+	}
+	if e := explain(client.CheckToken(t.Context())); e.Code != "wrong_device" || e.Exit != output.ExitError {
+		t.Errorf("got %+v", e)
+	}
+	for _, r := range append(desk.Requests()[before:], other.Requests()...) {
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("the token was sent with %s %s", r.Method, r.Path)
+		}
+	}
+	if strings.Contains(shown.String(), apitest.Token) {
+		t.Error("--debug shows the token")
+	}
+}
+
+func TestTokenFile(t *testing.T) {
+	s := on(t, apitest.New(t))
+	path := filepath.Join(s.folder, "token")
+	if err := os.WriteFile(path, []byte(apitest.Token+"\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.input = apitest.Token + "\n"
+	for _, file := range []string{path, "-"} {
+		app, _ := s.app(Globals{TokenFile: file})
+		client, err := app.TokenClient()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := client.CheckToken(t.Context()); err != nil {
+			t.Errorf("%s: %v", file, err)
+		}
+	}
+	s.input = apitest.Token + " x"
+	s.fails(output.ExitToken, "invalid_token", "state", "get", "--token-file", "-")
+	s.fails(output.ExitError, "error", "state", "get", "--token-file", path+"x")
+}
+
+func TestVersion(t *testing.T) {
+	newSession(t).golden(nil, "version", "version")
+	d := apitest.New(t)
+	on(t, d).golden(d, "version_device", "version")
+	d.Stop()
+	r := on(t, d).must("version")
+	if !strings.Contains(r.out, "lumicore 1.2.3") || !strings.Contains(r.err, "warning: no firmware version") {
+		t.Errorf("got %+v", r)
+	}
+}

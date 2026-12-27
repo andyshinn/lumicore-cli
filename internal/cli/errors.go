@@ -1,0 +1,59 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/andyshinn/lumicore-cli/internal/api"
+	"github.com/andyshinn/lumicore-cli/internal/output"
+	"github.com/andyshinn/lumicore-cli/internal/profile"
+)
+
+const tokenHint = "Give it with --token-file or LUMICORE_TOKEN, or store it with: lumicore profile add"
+
+// explain turns any error into what the user sees, with its exit code (§3 of the design).
+func explain(err error) *output.Error {
+	var done *output.Error
+	var refused *api.Error
+	var network *api.NetworkError
+	var wrongDevice *api.WrongDeviceError
+	var badAnswer *api.AnswerError
+	var choice *profile.Error
+	switch {
+	case errors.As(err, &done):
+		return done
+	case errors.Is(err, context.Canceled):
+		return &output.Error{Exit: output.ExitInterrupted, Code: "interrupted", Message: "interrupted"}
+	case errors.Is(err, api.ErrNoToken):
+		return &output.Error{Exit: output.ExitToken, Code: "no_token", Message: err.Error(), Hint: tokenHint}
+	case errors.As(err, &refused):
+		e := &output.Error{
+			Exit: output.ExitRefused, Code: refused.Code, Message: refused.Message,
+			Key: refused.Key, Line: refused.Line,
+		}
+		switch refused.Status {
+		case http.StatusUnauthorized:
+			e.Exit, e.Hint = output.ExitToken, tokenHint
+		case http.StatusPreconditionFailed:
+			e.Exit = output.ExitConflict
+		}
+		return e
+	case errors.As(err, &network):
+		return &output.Error{Exit: output.ExitUnreachable, Code: "unreachable", Message: network.Error()}
+	case errors.As(err, &wrongDevice):
+		return &output.Error{
+			Exit: output.ExitError, Code: "wrong_device", Message: wrongDevice.Error(),
+			Hint: "If you replaced the device, add its profile again. Otherwise look for its new address.",
+		}
+	case errors.As(err, &badAnswer):
+		return &output.Error{Exit: output.ExitError, Code: badAnswer.Code, Message: badAnswer.Error()}
+	case errors.As(err, &choice):
+		exit := output.ExitUsage
+		if choice.Code == "invalid_token" {
+			exit = output.ExitToken
+		}
+		return &output.Error{Exit: exit, Code: choice.Code, Message: choice.Message, Hint: choice.Hint}
+	}
+	return &output.Error{Exit: output.ExitError, Code: "error", Message: err.Error()}
+}

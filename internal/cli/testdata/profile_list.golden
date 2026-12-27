@@ -1,0 +1,23 @@
+$ lumicore profile list
+NAME   HOST             ID            TOKEN  DEFAULT
+desk   192.0.2.10:8080  0102a3040abc  yes    yes
+shelf  192.0.2.10:8080  0102a3040abc  no     no
+$ lumicore profile list --json
+{
+  "profiles": [
+    {
+      "name": "desk",
+      "host": "192.0.2.10:8080",
+      "id": "0102a3040abc",
+      "has_token": true,
+      "default": true
+    },
+    {
+      "name": "shelf",
+      "host": "192.0.2.10:8080",
+      "id": "0102a3040abc",
+      "has_token": false,
+      "default": false
+    }
+  ]
+}

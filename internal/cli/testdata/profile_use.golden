@@ -1,0 +1,10 @@
+$ lumicore profile use desk
+desk is the default now: 192.0.2.10:8080
+$ lumicore profile use desk --json
+{
+  "name": "desk",
+  "host": "192.0.2.10:8080",
+  "id": "0102a3040abc",
+  "has_token": true,
+  "default": true
+}

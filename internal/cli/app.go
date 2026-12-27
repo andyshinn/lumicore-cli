@@ -1,0 +1,134 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/andyshinn/lumicore-cli/internal/api"
+	"github.com/andyshinn/lumicore-cli/internal/output"
+	"github.com/andyshinn/lumicore-cli/internal/profile"
+)
+
+// Env is what the program gets from the system. Tests make their own.
+type Env struct {
+	Streams output.Streams
+	Getenv  func(string) string
+	Version string
+}
+
+// App is what each command's Run gets.
+type App struct {
+	*Globals
+	// Ctx ends on Ctrl-C.
+	Ctx context.Context //nolint:containedctx // it lives as long as the command
+	Out *output.Output
+
+	env      Env
+	profiles *profile.File
+}
+
+// Client returns a client for the device that the user chose, with its token if there is one.
+func (a *App) Client() (*api.Client, error) {
+	target, err := a.target()
+	if err != nil {
+		return nil, err
+	}
+	return a.connect(target), nil
+}
+
+// TokenClient is Client for commands that need the token. Without one it fails before anything is
+// sent, so call it first.
+func (a *App) TokenClient() (*api.Client, error) {
+	client, err := a.Client()
+	if err == nil && !client.HasToken() {
+		return nil, api.ErrNoToken
+	}
+	return client, err
+}
+
+// Confirm asks before something is deleted or replaced, unless --yes was given.
+func (a *App) Confirm(format string, args ...any) error {
+	return a.Out.Confirm(a.Ctx, a.Yes, format, args...)
+}
+
+func (a *App) connect(target profile.Target) *api.Client {
+	options := api.Options{
+		Token:     target.Token,
+		ExpectID:  target.ID,
+		UserAgent: "lumicore-cli/" + a.env.Version,
+	}
+	if a.Debug {
+		options.Log = a.Out.Debug
+	}
+	return api.New(target.Host, options)
+}
+
+func (a *App) target() (profile.Target, error) {
+	token, err := a.fileToken()
+	if err != nil {
+		return profile.Target{}, err
+	}
+	choice := profile.Choice{
+		HostFlag:    a.Host,
+		ProfileFlag: a.Profile,
+		HostEnv:     a.env.Getenv("LUMICORE_HOST"),
+		ProfileEnv:  a.env.Getenv("LUMICORE_PROFILE"),
+		TokenFile:   token,
+		TokenEnv:    a.env.Getenv("LUMICORE_TOKEN"),
+	}
+	known := &profile.File{} // a damaged file must not stop a command that does not need it
+	if choice.NeedsProfile() {
+		if known, err = a.Profiles(); err != nil {
+			return profile.Target{}, err
+		}
+	}
+	return known.Choose(choice)
+}
+
+// Profiles reads the config file of the CLI, once.
+func (a *App) Profiles() (*profile.File, error) {
+	if a.profiles != nil {
+		return a.profiles, nil
+	}
+	path, err := profile.Path(a.env.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	known, err := profile.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	if known.Exposed {
+		a.Out.Warn("other users of this computer can read %s, and the tokens in it. Fix it with: chmod 600 %s", path, path)
+	}
+	a.profiles = known
+	return known, nil
+}
+
+// fileToken reads --token-file. The errors do not contain what is in the file.
+func (a *App) fileToken() (api.Token, error) {
+	if a.TokenFile == "" {
+		return "", nil
+	}
+	in := a.env.Streams.In
+	if a.TokenFile != "-" {
+		file, err := os.Open(a.TokenFile)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = file.Close() }()
+		in = file
+	}
+	text, err := io.ReadAll(io.LimitReader(in, 4096))
+	if err != nil {
+		return "", fmt.Errorf("cannot read the token: %w", err)
+	}
+	token, err := api.ParseToken(strings.TrimSpace(string(text)))
+	if err != nil {
+		return "", &output.Error{Exit: output.ExitToken, Code: "invalid_token", Message: "--token-file: " + err.Error()}
+	}
+	return token, nil
+}

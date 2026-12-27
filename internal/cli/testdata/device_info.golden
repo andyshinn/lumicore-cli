@@ -1,0 +1,46 @@
+$ lumicore device info
+ID           0102a3040abc
+Hostname     lumicore
+Address      192.0.2.10
+Wi-Fi        Example
+Firmware     0.1.0, build d6d4d7dad61c925c, ota_0, confirmed
+Chip         esp32, 2 cores, 4 MB flash
+Memory       95 KB free, lowest 77 KB
+Running for  1h12m3s
+Frames       60 per second, 3447 µs to render, 7480 µs to send
+LED current  about 169 mA
+$ lumicore device info --json
+{
+  "id": "0102a3040abc",
+  "version": "0.1.0",
+  "firmware": {
+    "build": "d6d4d7dad61c925c",
+    "slot": "ota_0",
+    "confirmed": true
+  },
+  "chip": {
+    "model": "esp32",
+    "cores": 2
+  },
+  "flash_size": 4194304,
+  "heap": {
+    "free": 97608,
+    "min_free": 79476
+  },
+  "uptime_s": 4323,
+  "network": {
+    "connected": true,
+    "portal_active": false,
+    "ssid": "Example",
+    "ip": "192.0.2.10",
+    "hostname": "lumicore"
+  },
+  "light": {
+    "fps": 60,
+    "render_us": 3447,
+    "wire_us": 7480,
+    "max_late_us": 0,
+    "estimated_ma": 169,
+    "limited": false
+  }
+}
