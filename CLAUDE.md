@@ -29,6 +29,7 @@ LUMICORE_TEST_HOST=<address> go test -count=1 ./internal/apitest    # is the fak
 - `internal/api/`: the only HTTP client for devices, one file per endpoint group
 - `internal/apitest/`: the fake device, one file per endpoint group
 - `internal/profile/`: the config file, and the choice of host and token
+- `internal/release/`: releases of the firmware: manifest, checksums, downloads, cache. `releasetest/` makes some for tests
 - `internal/output/`: results, errors, exit codes, questions, progress. The other packages print nothing
 
 ## Add a command
@@ -61,6 +62,7 @@ LUMICORE_TEST_HOST=<address> go test -count=1 ./internal/apitest    # is the fak
 - `Out.Result` once per command: stdout has the result and nothing else. Give it the device's `Raw`, so that no field is lost.
   Commands that run on use `Out.Event`. `Note`, `Warn` and `Progress` go to stderr.
 - `Text` and the messages escape what they get, so pass texts of the device as they are. Never write to stdout or stderr around `output`.
+- Wait with `app.clock`, never with `time`. In tests it moves the clock of the fake device. `restart` in `wait.go` restarts and waits.
 - Return errors as they are; `internal/cli/errors.go` gives them their exit code. Use `output.Usage` for wrong usage, and
   `&output.Error{...}` if the command knows better. Codes and exit codes are an interface.
 - `app.Confirm` before deleting something. Change the config file only with `app.ChangeProfiles`, after all questions and requests.

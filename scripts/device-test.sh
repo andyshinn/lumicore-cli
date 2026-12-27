@@ -1,11 +1,14 @@
 #!/bin/bash
 # Run the built binary against a real device, and restore what it changes:
 #   mise run build
-#   ../lumicore/scripts/with-board.sh scripts/device-test.sh <address>
+#   ../lumicore/scripts/with-board.sh scripts/device-test.sh <address> [image]
 # With the token of the device in $LUMICORE_TOKEN it also tests what needs one. It never shows it, and
 # uses a config file of its own.
+# With an app image, of another build than the running one, it also updates the device: first with images that
+# must not stay, then with this one. The device keeps it.
 set -uo pipefail
-host=${1:?usage: scripts/device-test.sh <address>}
+host=${1:?usage: scripts/device-test.sh <address> [image]}
+image=${2:-}
 lumicore=${LUMICORE_BIN:-$(dirname "$0")/../lumicore}
 token=${LUMICORE_TOKEN:-}
 declare +x token  # not for the programs that this starts
@@ -17,6 +20,7 @@ tmp=$(mktemp -d) && [[ $tmp == /* && -d $tmp ]] || {
 export XDG_CONFIG_HOME=$tmp AppData=$tmp LUMICORE_HOST=$host
 failed=0
 state=  # to put back
+config=
 
 # shellcheck disable=SC2329  # the trap calls it
 restore() {
@@ -24,6 +28,11 @@ restore() {
         # Not with the CLI, which could be what is broken.
         curl -sf -m 15 --retry 3 -o /dev/null -X PATCH --data-binary "$state" "http://$host/api/v1/state" ||
             { echo "FAIL  the state was not put back: $state" >&2; status=1; }
+    fi
+    if [[ -n $config ]]; then
+        curl -sf -m 15 --retry 3 -o /dev/null -X PUT -H @<(printf 'Authorization: Bearer %s\n' "$token") \
+            --data-binary "$config" "http://$host/api/v1/config" ||
+            { echo "FAIL  the config was not put back: $config" >&2; status=1; }
     fi
     rm -rf "$tmp"
 }
@@ -92,5 +101,54 @@ check 0 ".id == \"$id\"" device info
 check 0 '.profiles | length == 1' profile list
 check 2 '.error.code == "confirmation_needed"' profile delete test
 check 0 '.deleted == "test"' profile delete test --yes
+
+# --- config, restart and update (C3)
+
+export LUMICORE_HOST=$host
+original_config=$(curl -sf -m 15 "http://$host/api/v1/config") || { echo "no config from $host" >&2; exit 1; }
+leds=$(jq .led_count <<<"$original_config")
+check 0 ". == $original_config" config get
+check 0 ". == $leds" config get led_count
+check 2 '.error.code == "usage"' config get leds
+jq ".led_count = $((leds % 1000 + 1))" <<<"$original_config" >"$tmp/config.json"
+check 0 ".changes == [{key: \"led_count\", old: $leds, new: $((leds % 1000 + 1))}]" config apply "$tmp/config.json" --dry-run
+check 4 '.error.code == "no_token"' config set led_count=1
+check 4 '.error.code == "no_token"' device restart
+check 4 '.error.code == "no_token"' device update
+
+with_token() {
+    check "$@" --token-file <(printf '%s' "$token")
+}
+if [[ -n $token ]]; then
+    config=$original_config
+    with_token 5 '.error | .code == "invalid_value" and .key == "data_pin"' config set led_count=1 data_pin=6
+    with_token 0 '.restart_required and .config.led_count == 1' config set led_count=1
+    with_token 0 '(.restart_required | not) and .config.led_count == 2' config set led_count=2 --restart
+    check 0 '.uptime_s < 60' device info
+    jq . <<<"$original_config" >"$tmp/config.json"
+    with_token 0 ".config == $original_config" config apply "$tmp/config.json" --restart
+    config=
+    with_token 0 ".restarted and .id == \"$id\"" device restart
+    check 0 ". == $original_config" config get
+    printf 'not firmware' >"$tmp/bad.bin"
+    with_token 5 '.error.code == "not_firmware"' device update --file "$tmp/bad.bin"
+fi
+if [[ -n $token && -n $image ]]; then
+    running() { "$lumicore" device info --json | jq .firmware; }
+    before=$(running)
+    # Damaged in the middle, so the device finds it only at the end of the upload.
+    cp "$image" "$tmp/bad.bin"
+    printf 'damaged' | dd of="$tmp/bad.bin" bs=1 seek=70000 conv=notrunc 2>/dev/null
+    with_token 5 '.error.code == "invalid_image"' device update --file "$tmp/bad.bin"
+    # One that is installed and crashes.
+    (cd "$(dirname "$0")/.." && go run ./scripts/crash-image /dev/stdin "$tmp/bad.bin") <"$image" || fail "no image that crashes"
+    with_token 7 '.error.code == "rolled_back"' device update --file "$tmp/bad.bin"
+    check 0 ".firmware == $before" device info
+    with_token 0 ".updated and .from.build == $(jq .build <<<"$before") and .to.build != .from.build" device update --file "$image"
+    check 0 '.firmware.confirmed' device info
+    with_token 0 '.updated | not' device update --file "$image"
+else
+    echo "skip  updates: they need the token and an app image"
+fi
 
 exit $failed
