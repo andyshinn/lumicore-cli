@@ -285,3 +285,52 @@ func TestCacheFolder(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// TestRealRelease reads a folder that scripts/release.py of the firmware made, also over HTTP.
+func TestRealRelease(t *testing.T) {
+	folder := os.Getenv("LUMICORE_TEST_RELEASE")
+	if folder == "" {
+		t.Skip("LUMICORE_TEST_RELEASE is not set")
+	}
+	local, err := release.Folder(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := releasetest.Release{}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if files[entry.Name()], err = os.ReadFile(filepath.Join(folder, entry.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := releasetest.Serve(t)
+	server.Publish(local.Version, files)
+	remote, err := server.Source(t.TempDir()).Latest(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*release.Release{local, remote} {
+		for model, chip := range r.Chips {
+			for _, part := range chip.Files {
+				if _, err := r.Read(t.Context(), part.File, nil); err != nil {
+					t.Error(err)
+				}
+			}
+			data, err := r.Read(t.Context(), app(t, r, model), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if image, err := release.ParseImage(data); err != nil || image.Chip != model || image.Project != "lumicore" {
+				t.Errorf("%s: %+v, %v", model, image, err)
+			}
+		}
+		for _, file := range r.Files {
+			if _, err := r.Read(t.Context(), file, nil); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+}

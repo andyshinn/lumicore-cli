@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/andyshinn/lumicore-cli/internal/output"
 	"github.com/andyshinn/lumicore-cli/internal/release"
 )
 
@@ -23,10 +24,7 @@ func (a *App) release(version string, pre bool) (*release.Release, error) {
 
 // readRelease reads a file of a release, with a progress bar if it has to be downloaded.
 func (a *App) readRelease(from *release.Release, file release.File) ([]byte, error) {
-	var bar interface {
-		Set(int64)
-		Done()
-	}
+	var bar *output.Progress
 	data, err := from.Read(a.Ctx, file, func(done int64) {
 		if bar == nil {
 			bar = a.Out.Progress("Downloading "+file.Name, file.Size)
