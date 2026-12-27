@@ -1,0 +1,21 @@
+Usage: lumicore device update [flags]
+
+Install firmware over Wi-Fi.
+
+Without an option it installs the latest release, if that is not older than what
+runs. The device tries out new firmware for 30 seconds. If it crashes or cannot
+be reached, the device goes back to the previous one, and the exit code is 7.
+
+Flags:
+  -h, --help               Show context-sensitive help.
+      --host=ADDRESS       Address of the device ($LUMICORE_HOST).
+      --profile=NAME       Use the device of this profile ($LUMICORE_PROFILE).
+      --token-file=PATH    Read the token of the device from this file, - for
+                           stdin (or $LUMICORE_TOKEN).
+      --json               Write JSON ($LUMICORE_JSON=1).
+      --yes                Do not ask before deleting or replacing something.
+      --debug              Show the requests on stderr, without the token.
+
+      --version=VERSION    Install this release, also an older one.
+      --pre                Install the newest release, also a pre-release.
+      --file=PATH          Install the app image in this file.

@@ -350,7 +350,7 @@ func TestDevWithOldFirmware(t *testing.T) {
 	d := apitest.New(t)
 	s := withToken(t, d)
 	writeFile(t, "x.lua", goodScript)
-	d.Next(apitest.Pass, apitest.Answer(http.StatusMethodNotAllowed, nil, `{"error":{"code":"method_not_allowed","message":"no"}}`))
+	at(d, "PUT", "/segments/0/live", apitest.Answer(http.StatusMethodNotAllowed, nil, `{"error":{"code":"method_not_allowed","message":"no"}}`))
 	r := s.fails(output.ExitRefused, "method_not_allowed", "effect", "dev", "x.lua")
 	if !strings.Contains(r.err, d.Info.Firmware.Build) {
 		t.Errorf("got %s", r.err)

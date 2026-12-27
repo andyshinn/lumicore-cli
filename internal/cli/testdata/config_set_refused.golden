@@ -1,0 +1,8 @@
+$ lumicore config set led_count=30 data_pin=6
+--- stderr
+error: data_pin: this value cannot work on this device
+--- exit code 5
+$ lumicore config set led_count=30 data_pin=6 --json
+--- stderr
+{"error":{"code":"invalid_value","message":"this value cannot work on this device","key":"data_pin"}}
+--- exit code 5

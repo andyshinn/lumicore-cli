@@ -113,6 +113,40 @@ func TestChangedIDGetsNoToken(t *testing.T) {
 	}
 }
 
+func TestKeepDevice(t *testing.T) {
+	for _, first := range []api.Request{{Method: "GET", Path: "/state"}, {Method: "GET", Path: "/info"}, {Method: "GET", Path: "/auth", Auth: true}} {
+		d := apitest.New(t)
+		c := client(d, api.Options{Token: apitest.Token})
+		c.KeepDevice()
+		if _, err := c.Do(t.Context(), first); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.CheckToken(t.Context()); err != nil {
+			t.Error(err)
+		}
+		if n := strings.Count(strings.Join(paths(d), " "), "/info"); first.Path == "/info" && n != 2 {
+			t.Errorf("%d times /info", n)
+		}
+		before := len(d.Requests())
+		d.Update(func(d *apitest.Device) { d.Info.ID = "ffffffffffff" })
+		var wrong *api.WrongDeviceError
+		if err := c.CheckToken(t.Context()); !errors.As(err, &wrong) {
+			t.Errorf("after %s: got %v", first.Path, err)
+		}
+		if _, err := c.Config(t.Context()); !errors.As(err, &wrong) {
+			t.Errorf("after %s: the config of another device: %v", first.Path, err)
+		}
+		if _, err := c.State(t.Context()); err != nil { // light control does not mind
+			t.Error(err)
+		}
+		for _, r := range d.Requests()[before:] {
+			if r.Header.Get("Authorization") != "" {
+				t.Error("another device got the token")
+			}
+		}
+	}
+}
+
 // The device that told its id closes the connection, and another one gets the next.
 func TestTokenStaysOnTheCheckedConnection(t *testing.T) {
 	const info = `"version":"1","firmware":{"build":"b","slot":"s","confirmed":true},"chip":{"model":"m","cores":2},"flash_size":1,` +

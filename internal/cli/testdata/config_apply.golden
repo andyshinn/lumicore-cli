@@ -1,0 +1,37 @@
+$ lumicore config apply -
+Saved. The device uses it after a restart: lumicore device restart
+--- stderr
+white_position: "auto" -> (none)
+led_count: 60 -> 30
+relays[0].pin: 12 -> 13
+$ lumicore config apply - --json
+{
+  "config": {
+    "device_name": "Lumicore",
+    "hostname": "lumicore",
+    "mdns_enabled": true,
+    "pixel_type": "ws2812",
+    "color_order": "grb",
+    "white_position": "auto",
+    "data_pin": 16,
+    "clock_pin": -1,
+    "led_count": 30,
+    "button_pin": 0,
+    "current_limit_ma": 400,
+    "channel_ma": 20,
+    "brightness_factor": 100,
+    "relays": [
+      {
+        "name": "Strip power",
+        "pin": 13,
+        "mode": "light",
+        "active_low": false,
+        "open_drain": false,
+        "min_interval_ms": 1000,
+        "settle_ms": 50,
+        "off_delay_ms": 1000
+      }
+    ]
+  },
+  "restart_required": true
+}

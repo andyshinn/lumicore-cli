@@ -34,6 +34,8 @@ type Options struct {
 	// same connection, each time.
 	ExpectID  string
 	UserAgent string
+	// Wait pauses before a request is sent again. nil: it waits. Tests use another clock.
+	Wait func(context.Context, time.Duration) error
 	// Log gets a line for each request and answer. The token is never in it.
 	Log func(line string)
 }
@@ -45,12 +47,17 @@ type Client struct {
 	plain *http.Transport // for everything but the token with ExpectID
 	wait  func(context.Context, time.Duration) error
 
-	mu sync.Mutex
+	mu   sync.Mutex
+	keep bool // see KeepDevice
 }
 
 // New makes a client for a host from ParseHost.
 func New(host string, opts Options) *Client {
-	return &Client{host: host, opts: opts, plain: newTransport(dial), wait: wait}
+	c := &Client{host: host, opts: opts, plain: newTransport(dial), wait: opts.Wait}
+	if c.wait == nil {
+		c.wait = wait
+	}
+	return c
 }
 
 type dialFunc func(ctx context.Context, network, address string) (net.Conn, error)
@@ -84,6 +91,15 @@ func oneConnection() *http.Transport {
 // Host is the address of the device.
 func (c *Client) Host() string { return c.host }
 
+// KeepDevice is for commands that send several requests to one device: the device that answers the first
+// one is taken for ExpectID, if there is none yet. Without it, another device could have the address later,
+// such as after a restart, or while the user is in an editor.
+func (c *Client) KeepDevice() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.keep = true
+}
+
 // HasToken tells whether requests with Auth can be sent.
 func (c *Client) HasToken() bool { return c.opts.Token != "" }
 
@@ -94,8 +110,14 @@ type Request struct {
 	Body   []byte
 	Header http.Header
 	Auth   bool // needs the token
+	// SameDevice: after KeepDevice, the answer must be from the device with ExpectID, as with Auth. For what
+	// a later request with the token depends on.
+	SameDevice bool
 	// Timeout is for one try, with the answer. 0: 15 s.
 	Timeout time.Duration
+	// Progress is told how many bytes of the body were sent, from 0 again with each try. It is called by
+	// another goroutine, but never after Do has returned.
+	Progress func(sent int64)
 	// Once: send it only once, also if the device is busy. For what must not come later than meant.
 	Once bool
 }
@@ -140,7 +162,9 @@ func canRetry(err error) bool {
 }
 
 func (c *Client) try(ctx context.Context, req Request) (*Response, error) {
-	if !req.Auth || c.opts.ExpectID == "" {
+	learn := c.keep && c.opts.ExpectID == ""
+	check := c.opts.ExpectID != "" && (req.Auth || (c.keep && req.SameDevice))
+	if !learn && !check {
 		return c.send(ctx, c.plain, req)
 	}
 	// Another device can be at the address with each new connection. So the token only goes over a
@@ -156,8 +180,14 @@ func (c *Client) try(ctx context.Context, req Request) (*Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	if learn {
+		c.opts.ExpectID = info.Value.ID
+	}
 	if !strings.EqualFold(info.Value.ID, c.opts.ExpectID) {
 		return nil, &WrongDeviceError{Host: c.host, Want: c.opts.ExpectID, Got: info.Value.ID}
+	}
+	if req.reads() && req.Path == infoPath {
+		return answer, nil
 	}
 	return c.send(ctx, checked, req)
 }
@@ -171,13 +201,17 @@ func (c *Client) send(ctx context.Context, transport *http.Transport, req Reques
 	defer cancel()
 
 	base := url.URL{Scheme: "http", Host: c.host}
-	var body io.Reader
+	var body io.Reader // a type that NewRequest knows, so that it sets the length and can repeat it
 	if req.Body != nil {
 		body = bytes.NewReader(req.Body)
 	}
 	out, err := http.NewRequestWithContext(limited, req.Method, base.String()+basePath+req.Path, body)
 	if err != nil {
 		return nil, fmt.Errorf("cannot make the request: %w", err)
+	}
+	if req.Progress != nil && req.Body != nil {
+		stop := reportProgress(out, req.Progress)
+		defer stop()
 	}
 	for name, values := range req.Header {
 		out.Header[name] = values

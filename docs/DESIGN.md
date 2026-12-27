@@ -1,7 +1,7 @@
 # Lumicore CLI — Design
 
 **First written:** 2026-12-27
-**Status:** C0, C1, C2 and C5 are done (2026-12-27).
+**Status:** C0, C1, C2, C3 and C5 are done (2026-12-27).
 **Goal:** One binary, `lumicore`, to flash, set up, control and update a Lumicore LED controller and to develop
 effects for it, for people, scripts and agents.
 
@@ -53,10 +53,10 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | `palette list`, `show <slug>`, `push <file> [--slug S]`, `pull <slug> [-o file]`, `delete <slug>` | Palettes, as the JSON of FW §6.6 (§2.2) |
 | `preset list`, `save <name> [--transition-ms N]`, `apply <name> [--transition-ms N]`, `rename <old> <new>`, `delete <name>` | FW §6.7 (§2.3) |
 | `relay list`, `relay set <n> <on\|off>` | FW §6.2 |
-| `config get [key]`, `config set <key=value>...` **T**, `config edit` **T**, `config apply <file>` **T** | Device config (§5.3) |
+| `config get [key]`, `config set <key=value>... [--restart]` **T**, `config edit [--restart]` **T**, `config apply <file> [--restart \| --dry-run]` **T** | Device config (§5.3) |
 | `device discover` | Lists devices found with mDNS (§5.2) |
-| `device info`, `device restart` **T** | |
-| `device update [--version V \| --file F]` **T** | Update over Wi-Fi (§5.4) |
+| `device info`, `device restart` **T** | `restart` ends when the device answers again, after 60 s at most |
+| `device update [--version V \| --pre \| --file F]` **T** | Update over Wi-Fi (§5.4) |
 | `usb list` | Serial ports |
 | `usb flash`, `usb wifi`, `usb token`, `usb log`, `usb setup` | §7 |
 | `profile list`, `add <name> --host H`, `use <name>`, `delete <name>` | Devices known to the CLI (§4) |
@@ -122,9 +122,9 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | 2 | Wrong usage, also no host |
 | 3 | The device cannot be reached, or the port cannot be opened. Also: there is no network to look for devices in |
 | 4 | Token missing or wrong |
-| 5 | The device refused the request |
+| 5 | The device refused the request, or the CLI found out before that it would, with the same `code` |
 | 6 | The config was changed by someone else (412) |
-| 7 | The update was not confirmed or was rolled back |
+| 7 | The update was not confirmed or was rolled back, or the device does not run the new firmware for another reason |
 | 130 | Stopped with Ctrl-C. Not `effect dev`, which ends that way (§6.2) |
 
 Commands, JSON fields and exit codes are an interface: tests cover them, and they change only with a note in the release.
@@ -179,6 +179,9 @@ The **token** comes from `--token-file <path>` (`-` is stdin), then `LUMICORE_TO
 - If a profile has an `id`, commands with the token first compare it with `GET /info`. An address can move to another
   device, which must not get the token. This also applies to a token from `--token-file` or `LUMICORE_TOKEN`.
   The token only goes over a connection on which the device has just told its `id`, so each request with it has a `GET /info` before it.
+- Without an `id` in the profile, the device that answers the first request of a command with the token is the one for the whole command
+  (`KeepDevice` in `internal/api`). If another one has the address later, such as after a restart, a download or an hour in the editor,
+  the command ends with `wrong_device`, and that device gets neither the token nor a change.
 - `401` never deletes a stored token.
 - The API is plain HTTP, so a sniffer on the network can read the token. `profile add` says so.
 
@@ -252,28 +255,61 @@ Version 1 of `miekg/dns` only gets fixes; version 2 is on Codeberg. That is enou
 
 ### 5.3 Config
 
-- Every change is read, change, `PUT` with `If-Match` (FW §6.2). A 412 is exit code 6, and nothing is overwritten.
+- Every change is read, change, `PUT` with `If-Match` (FW §6.2). A 412 is exit code 6, and nothing is overwritten. An answer without an
+  `ETag` is an error, because a change could then overwrite that of someone else.
+- All fields are sent back as they came, also those that the CLI does not know.
+- `config get <key>` prints one top-level field: a string without quotes, or any JSON value with `--json`. In text, the lines of a relay
+  have the names that the device uses in its errors, such as `relays[0].pin`.
 - `config set` takes top-level fields and types them like the current value. Relays are changed with `edit` or `apply`.
-- `config edit` opens `$VISUAL` or `$EDITOR`. If the device refuses the text, the editor opens again with the error on top. The
-  text is never lost: on giving up, its path is printed.
-- `config apply` takes the output of `config get --json`, `-` for stdin. It shows the differences first. `--dry-run` stops there.
-- If `restart_required` is true, the CLI says so. `--restart` restarts and waits until the device answers.
+- `config edit` opens `$VISUAL` or `$EDITOR`, or else `vi`, on Windows `notepad`. If the device refuses the text, the editor opens again
+  with the error on top, as a comment. Closing it without a change gives up. The text is never lost: on giving up, on a 412 and on any
+  other error its path is printed, and `config apply` takes that file with its comment. The file is only replaced when the new text is complete.
+  - `sh` reads the command of the editor, so it can have options and quotes. On Windows the CLI splits it at spaces outside of double quotes.
+  - It needs a terminal and does not work with `--json`, because it is a question to the user.
+- `config apply` takes the output of `config get --json`, `-` for stdin. It shows the differences first, on stderr. `--dry-run` stops there,
+  has them as its result, and needs no token. It cannot find wrong values: only the device checks those, when it gets them.
+  - The file replaces the config that the device has at that moment, so a change made after the file was written is among the differences.
+  - A field that is twice in the file is an error.
+- If `restart_required` is true, the CLI says so. `--restart` then restarts and waits until the device answers, and the result has
+  `restart_required` as false. If only the restart fails, the message says that the config was saved.
+
+**Restart.** The CLI sees one by the uptime in `/info`, compared with the time since an earlier answer, and only of the device with the same `id`.
+It waits 60 s at most: a request that still runs then is stopped. If the connection breaks at the request, it looks for a restart too, for 6 s, before it reports the error.
 
 ### 5.4 Update
 
 `device update` does what `scripts/ota.sh` does, which can then be removed from the firmware.
 
-1. Read `/info`. If the running firmware is not confirmed, stop and say to wait 30 s.
-2. Get the image: the latest release, `--version`, or `--file`. Check its SHA-256 against `manifest.json`, and that
-   it is for the device's chip.
-3. Upload with a progress bar. Other requests wait on the device during that time (FW §5.4).
+1. Read `/info`. If the running firmware is not confirmed, stop and say to wait 30 s. Check the token with `GET /auth`: the device can close
+   the connection before the client has read why an upload was refused.
+2. Get the image: the latest release, `--pre`, `--version`, or `--file`. Check that it is Lumicore's and for the device's chip. The SHA-256 of a
+   release is checked against its `manifest.json`. A file has none, but the device checks the one that is in every image.
+3. Look at `/info` again, because a download can take long. Upload with a progress bar. Other requests wait on the device during that time (FW §5.4).
 4. Wait for the restart, for the build of the image, and for `confirmed`, up to 3 minutes.
 
 - Success is reported only after `confirmed`. A return to the old firmware is "rolled back", exit code 7.
-- If the connection breaks, the CLI looks at what the device runs instead of guessing.
-- Releases come from GitHub without an account and are cached. Pre-releases need `--version` or `--pre`.
+- If the device runs the build of the image already, nothing is sent. The result is `{"updated": false, ...}` with exit code 0. The same
+  goes for the latest release if the device runs a newer version. `--version` also installs an older one.
+- If the connection breaks, the CLI looks at what the device runs instead of guessing. If the old firmware still answers after 6 s, the image was
+  not installed, because the device restarts about a second after that.
+- With exit code 7 the `code` says more: `rolled_back`, `not_confirmed` (after 3 minutes), `not_updated` (the connection broke, and the old firmware runs),
+  `other_build` (someone else updated the device), `update_unknown` (no answer).
+- After Ctrl-C during the wait, the message says that the device goes on by itself.
 
----
+**Releases** (`internal/release`) come from GitHub without an account. Pre-releases need `--version` or `--pre`.
+
+- The latest one is `releases/latest/download/manifest.json`, and all others `releases/download/v<version>/`. Only `--pre` uses the API of GitHub, which allows
+  60 requests per hour and address. It takes the highest version of the last 30 releases.
+- Files are cached in `$XDG_CACHE_HOME/lumicore/releases/<version>`, `~/.cache` without it, also on macOS, and `%LocalAppData%` on Windows. A file from the cache is
+  checked like a downloaded one. The manifest is always asked for, and the cached one used only if GitHub does not answer, with `--version`.
+  A manifest is only stored after it was checked, so a bad answer never replaces a good one.
+- Names, versions and sizes in the manifest are checked, because they become paths. The rules for names are those of all systems: no two that
+  differ only in case, no `CON` or `nul.bin`, no dot at the end. A file has 32 MB at most, and the manifest 1 MB.
+- From a folder, only regular files in it are read (`os.Root`). A link that leads out of it is an error, and so is a file longer than the manifest says,
+  before anything of it is read. The same goes for the cache.
+- A redirect from https to http is refused. A download that stands still
+  for 30 s is an error.
+- `HTTPS_PROXY` is used here, unlike for devices.
 
 ## 6. Effects
 
@@ -402,11 +438,17 @@ internal/flash/      wrapper around espflasher
 
 **Tests**
 
-- The fake device in `internal/apitest` behaves like FW §6: token, `ETag`, error codes, restart, and an update with trial and rollback.
+- The fake device in `internal/apitest` behaves like FW §6: token, `ETag`, error codes, restart, and an update with trial and rollback. It
+  has its own clock, so tests of a 3 minute wait take no time.
+- `internal/release/releasetest` makes images and releases, and serves them at the addresses of GitHub.
 - `LUMICORE_TEST_HOST=<address> go test ./internal/apitest` sends the same requests to a real device, to check that the fake one still behaves like it.
+  A config that must be refused goes there with an `If-Match` that never fits, so that it is not saved even if the device takes it.
 - Golden files for help, text and JSON output of each command.
 - Improv and the token line are tested on recorded bytes, with a made-up token.
-- `scripts/device-test.sh` runs the built binary against a real board. It restores state and config afterwards. It uses the
+- `scripts/device-test.sh` runs the built binary against a real board. It restores state and config afterwards. Of the config it
+  only changes `led_count`, never a pin, and it puts it back only if nobody else has changed it. The cleanup is done by
+  `scripts/put-back`, which checks the `id` of the device on the same connection before each change. With an app image it also tests
+  updates: a damaged image, one that crashes (made from it by `scripts/crash-image`), and the image itself, which the board keeps. It uses the
   firmware's `scripts/with-board.sh`, because other threads share the board.
 - CI runs the tests on macOS, Linux and Windows.
 

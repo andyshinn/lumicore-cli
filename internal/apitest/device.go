@@ -52,6 +52,10 @@ type Device struct {
 	Relays   []Relay
 
 	// C3: config, restart, update
+	Config Config
+	// NewFirmware is what firmware from POST /ota does after its start.
+	NewFirmware Firmware
+	power       power
 }
 
 // Request is one that the device got.
@@ -74,6 +78,10 @@ func New(t testing.TB) *Device {
 
 	d.routes = append(d.routes, stateRoutes()...)
 
+	d.Config = newConfig()
+	d.power = newPower(d)
+	d.routes = append(d.routes, configRoutes()...)
+	d.routes = append(d.routes, updateRoutes()...)
 	d.Effects, d.Now, d.Palettes, d.Relays = newEffects(), time.Now, newPalettes(), newRelays()
 	d.Segment = newSegment(d.Effects[0])
 	d.routes = slices.Concat(d.routes, effectRoutes(), segmentRoutes(), paletteRoutes(), presetRoutes(), relayRoutes())
@@ -209,6 +217,9 @@ func (d *Device) serve(w http.ResponseWriter, in *http.Request) {
 		if fault(w, r) {
 			return
 		}
+	}
+	if d.off() {
+		panic(http.ErrAbortHandler)
 	}
 	if !strings.HasPrefix(path, basePath+"/") {
 		write(w, failure(http.StatusNotFound, "not_found", "no such resource"))
