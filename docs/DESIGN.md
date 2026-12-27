@@ -446,7 +446,8 @@ internal/flash/      wrapper around espflasher
 - Golden files for help, text and JSON output of each command.
 - Improv and the token line are tested on recorded bytes, with a made-up token.
 - `scripts/device-test.sh` runs the built binary against a real board. It restores state and config afterwards. Of the config it
-  only changes `led_count`, never a pin, and it puts it back only if nobody else has changed it. With an app image it also tests
+  only changes `led_count`, never a pin, and it puts it back only if nobody else has changed it. The cleanup is done by
+  `scripts/put-back`, which checks the `id` of the device on the same connection before each change. With an app image it also tests
   updates: a damaged image, one that crashes (made from it by `scripts/crash-image`), and the image itself, which the board keeps. It uses the
   firmware's `scripts/with-board.sh`, because other threads share the board.
 - CI runs the tests on macOS, Linux and Windows.

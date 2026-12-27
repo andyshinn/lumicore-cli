@@ -18,9 +18,11 @@ tmp=$(mktemp -d) && [[ $tmp == /* && -d $tmp ]] || {
     exit 1
 }
 export XDG_CONFIG_HOME=$tmp AppData=$tmp LUMICORE_HOST=$host
-# request <path> [arguments of curl]: not with the CLI, which could be what is broken. No proxy and no
-# config of curl: either could get the token, or send requests to something else.
+# request <path>: not with the CLI, which could be what is broken. No proxy and no config of curl.
 request() { curl -q --noproxy '*' -sf -m 15 "http://$host/api/v1/$1" "${@:2}"; }
+# put_back <arguments of scripts/put-back>: writes to the device with $id and to no other
+(cd "$(dirname "$0")/.." && go build -o "$tmp/put-back" ./scripts/put-back) || { rm -rf "$tmp"; exit 1; }
+put_back() { "$tmp/put-back" "$host" "$id" "$@" < <(printf '%s' "$token"); }
 failed=0
 state=    # to put back
 segment=  # the same
@@ -30,13 +32,6 @@ slug=     # effect to delete, the same
 dev=      # effect dev in the background
 config=   # the original, until it is known to be back
 
-# shellcheck disable=SC2329  # restore calls it
-put_back() {  # <path> <JSON>
-    request "$1" --retry 3 -o /dev/null -X PATCH --data-binary "$2" && return
-    echo "FAIL  not put back: $1 $2" >&2
-    status=1
-}
-
 # shellcheck disable=SC2329  # the trap calls it
 restore() {
     if [[ -n $dev ]]; then
@@ -45,49 +40,30 @@ restore() {
         kill -KILL "$dev" 2>/dev/null
         wait "$dev" 2>/dev/null
     fi
-    [[ -z $config ]] || restore_config || status=1  # first, because it waits for a restart
-    if [[ -n $slug ]]; then
-        request "effects/$slug" --retry 3 -o /dev/null -X DELETE \
-            -K <(printf 'header = "Authorization: Bearer %s"\n' "$token")
+    ((status < 128)) || sleep 5  # a restart can be on its way, and would lose what is put back until then
+    if [[ -n $state ]] && put_back GET info; then
+        [[ -z $config ]] || put_back config "$config" "$first" "$second" || lost "config $config"
+        [[ -z $slug ]] || put_back DELETE "effects/$slug" || lost "effect $slug"
+        if [[ -n $light ]]; then
+            for name in "palettes/$light" "presets/$light%2F" "presets/$light%2F%20%C3%A4"; do
+                put_back DELETE "$name" || lost "$name"
+            done
+        fi
+        [[ -z $timing ]] || put_back PATCH effects/fire "$timing" || lost "effects/fire $timing"
+        [[ -z $segment ]] || put_back PATCH segments/0 "$segment" || lost "segments/0 $segment"
+        put_back PATCH state "$state" || lost "state $state"
+        # The device saves 3 s after the last change. The next user of the board may reset it at once.
+        sleep 5
+    elif [[ -n $state ]]; then
+        lost "anything, because this is not device $id: state $state $segment $timing $config $slug $light"
     fi
-    if [[ -n $light ]]; then
-        for name in "palettes/$light" "presets/$light%2F" "presets/$light%2F%20%C3%A4"; do
-            request "$name" --retry 3 -o /dev/null -X DELETE
-        done
-    fi
-    [[ -z $timing ]] || put_back effects/fire "$timing"
-    [[ -z $segment ]] || put_back segments/0 "$segment"
-    [[ -z $state ]] || put_back state "$state"
-    # The device saves 3 s after the last change. The next user of the board may reset it at once.
-    [[ -z $state ]] || sleep 5
     rm -rf "$tmp"
 }
 
-# Puts the config back if it is one that this script wrote. Any other is from somebody else, and stays.
-# shellcheck disable=SC2329
-restore_config() {
-    local now tag
-    sleep 5  # a restart can be on its way, and would lose what is put back until then
-    for _ in 1 2 3 4 5; do
-        # Another device can have the address now. It must not get the token.
-        if [[ $(request info | jq -r .id) != "$id" ]] ||
-            ! now=$(request config -D "$tmp/headers"); then
-            sleep 5  # it may be restarting
-            continue
-        fi
-        jq -e --argjson old "$config" '. == $old' <<<"$now" >/dev/null && {
-            echo "The config is back. If the number of LEDs is wrong, restart the device" >&2
-            return 0
-        }
-        jq -e --argjson old "$config" --argjson ours "[$first, $second]" \
-            '(.led_count | IN($ours[])) and (.led_count = $old.led_count) == $old' <<<"$now" >/dev/null || break
-        tag=$(sed -n 's/^[Ee][Tt]ag: *\("[^"]*"\).*/\1/p' "$tmp/headers")
-        [[ -n $tag ]] || break  # curl would leave out an empty If-Match, and replace any config
-        request config -o /dev/null -X PUT --data-binary "$config" \
-            -K <(printf 'header = "Authorization: Bearer %s"\n' "$token") -H "If-Match: $tag" || sleep 5
-    done
-    echo "FAIL  the config was not put back: the device does not answer, or somebody else changed it. It was: $config" >&2
-    return 1
+# shellcheck disable=SC2329  # restore calls it
+lost() {
+    echo "FAIL  not put back: $1" >&2
+    status=1
 }
 trap 'status=$?; trap "" INT TERM HUP; restore; exit $status' EXIT
 trap 'exit 130' INT TERM HUP
@@ -145,10 +121,11 @@ if ! original=$(request state) || ! jq -e 'has("brightness")' <<<"$original" >/d
     echo "no answer from $host" >&2
     exit 1
 fi
+id=$(request info | jq -r .id)
+[[ $id =~ ^[0-9a-f]{12}$ ]] || { echo "no id from $host" >&2; exit 1; }
 state=$original
 
-check 0 '.id | test("^[0-9a-f]{12}$")' device info
-id=$(jq -r .id "$tmp/out")
+check 0 ".id == \"$id\"" device info
 check 0 ". == $original" state get
 check 0 ".device.id == \"$id\"" version
 
@@ -260,6 +237,11 @@ check 0 '.profiles | length == 1' profile list
 check 2 '.error.code == "confirmation_needed"' profile delete test
 check 0 '.deleted == "test"' profile delete test --yes
 
+# With the id in a profile, no other device gets the token from here on.
+if [[ -n $token ]]; then
+    check 0 ".id == \"$id\" and .has_token" profile add board --host "$host" --token-file <(printf '%s' "$token") || exit 1
+fi
+
 # --- effect files and effect dev (C2)
 
 export LUMICORE_HOST=$host
@@ -300,7 +282,7 @@ elif [[ -n $token ]]; then
 function render(ctx, p) ctx:fade(1) end'
 
     printf '%s\n' "$good" >"$script"
-    "$lumicore" effect dev "$script" --json --token-file <(printf '%s' "$token") >"$tmp/dev" 2>"$tmp/dev.err" </dev/null &
+    "$lumicore" effect dev "$script" --json --profile board >"$tmp/dev" 2>"$tmp/dev.err" </dev/null &
     dev=$!
     event '.event == "running" and .segment.live and .segment.effect == null'
     printf '%s\nend\n' "$good" >"$script"  # in place
@@ -322,13 +304,13 @@ function render(ctx, p) ctx:fade(1) end'
     same "$(list effects)" "$stored" "nothing was stored"
 
     slug=$name
-    check 0 ".slug == \"$slug\" and .name == \"Test\"" effect push "$script" --token-file <(printf '%s' "$token")
-    check 0 ".slug == \"$slug\"" effect push "$script" --token-file <(printf '%s' "$token")
+    check 0 ".slug == \"$slug\" and .name == \"Test\"" effect push "$script" --profile board
+    check 0 ".slug == \"$slug\"" effect push "$script" --profile board
     check 0 '.source | endswith("-- 3\n")' effect pull "$slug"
     printf 'effect {\n= }\n' >"$script"
-    check 5 '.error | .code == "script_error" and .line == 2' effect push "$script" --token-file <(printf '%s' "$token")
-    check 5 '.error.code == "builtin"' effect push "$tmp/fire.lua" --slug flow --token-file <(printf '%s' "$token")
-    check 0 ".deleted == \"$slug\"" effect delete "$slug" --yes --token-file <(printf '%s' "$token")
+    check 5 '.error | .code == "script_error" and .line == 2' effect push "$script" --profile board
+    check 5 '.error.code == "builtin"' effect push "$tmp/fire.lua" --slug flow --profile board
+    check 0 ".deleted == \"$slug\"" effect delete "$slug" --yes --profile board && slug=
     same "$(list effects)" "$stored" "the script is gone"
 fi
 
@@ -336,7 +318,7 @@ fi
 
 original_config=$(request config) || { echo "no config from $host" >&2; exit 1; }
 leds=$(jq .led_count <<<"$original_config")
-[[ $leds =~ ^[0-9]+$ && $id =~ ^[0-9a-f]{12}$ ]] || { echo "no LED count or id from $host" >&2; exit 1; }
+[[ $leds =~ ^[0-9]+$ ]] || { echo "no LED count from $host" >&2; exit 1; }
 # Only the number of LEDs is ever changed: a wrong pin could damage something.
 first=$((leds == 1 ? 3 : 1))
 second=$((leds == 2 ? 3 : 2))
@@ -350,16 +332,18 @@ check 4 '.error.code == "no_token"' device restart
 check 4 '.error.code == "no_token"' device update
 
 check_with_token() {
-    check "$@" --token-file <(printf '%s' "$token")
+    check "$@" --profile board
 }
 if [[ -n $token ]]; then
     config=$original_config
     check_with_token 5 '.error | .code == "out_of_range" and .key == "led_count"' config set led_count=0
+    # Only a refused one: a file would also overwrite what somebody else has just changed.
+    jq ".led_count = 0" <<<"$original_config" >"$tmp/config.json"
+    check_with_token 5 '.error | .code == "out_of_range" and .key == "led_count"' config apply "$tmp/config.json"
     check_with_token 0 ".restart_required and .config.led_count == $first" config set led_count=$first
     check_with_token 0 "(.restart_required | not) and .config.led_count == $second" config set led_count=$second --restart
     check 0 '.uptime_s < 60' device info
-    printf '%s' "$original_config" >"$tmp/config.json"
-    check_with_token 0 ".config == $original_config" config apply "$tmp/config.json" --restart
+    put_back config "$config" "$first" "$second" || exit 1  # restore says what is lost
     if ! check 0 ". == $original_config" config get; then
         echo "the config is not back, so the rest is left out" >&2
         exit 1  # and restore tries again
