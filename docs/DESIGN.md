@@ -1,7 +1,7 @@
 # Lumicore CLI — Design
 
 **First written:** 2026-12-27
-**Status:** Design agreed. No code yet.
+**Status:** C0 is done (2026-12-27).
 **Goal:** One binary, `lumicore`, to flash, set up, control and update a Lumicore LED controller and to develop
 effects for it, for people, scripts and agents.
 
@@ -44,7 +44,7 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | Command | Does |
 |---|---|
 | `state get` | Power, brightness, target FPS, transitions |
-| `state set [--power on\|off] [--brightness 0-255\|N%] [--fps N] [--switch-ms N] [--value-ms N] [--interrupt X] [--dither X]` | Changes only what is given, in one request |
+| `state set [--power on\|off] [--brightness 0-255\|N%] [--fps N] [--switch-ms N] [--value-ms N] [--interrupt X] [--dither X] [--transition-ms N]` | Changes only what is given, in one request |
 | `segment get <n>`, `segment set <n> [--effect S] [-p key=value]... [--reset]` | Effect and its parameters. `--reset` goes back to the defaults first |
 | `effect list`, `effect show <slug>` | Catalogue; parameters with type, range and default |
 | `effect push <file> [--slug S]` **T**, `effect pull <slug> [-o file]`, `effect delete <slug>` **T** | Upload, download, remove |
@@ -59,7 +59,7 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | `device update [--version V \| --file F]` **T** | Update over Wi-Fi (§5.4) |
 | `usb list` | Serial ports |
 | `usb flash`, `usb wifi`, `usb token`, `usb log`, `usb setup` | §7 |
-| `profile list`, `add <name>`, `use <name>`, `delete <name>` | Devices known to the CLI (§4) |
+| `profile list`, `add <name> --host H`, `use <name>`, `delete <name>` | Devices known to the CLI (§4) |
 | `version`, `completion <shell>` | |
 
 - `config` is always the device's. The CLI's own settings are only `profile`.
@@ -67,7 +67,10 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 - `segment set` reads the effect's schema to know the type of each `-p` value. An unknown key or a wrong type is
   reported before anything is sent, with the valid ones. The device still has the last word.
 - `effect show` and parameters are generated from the schema. The CLI has no code for any single effect.
-- Commands that delete something or erase flash ask first in a terminal. Without a terminal they need `--yes`.
+- Commands that delete something, replace a profile or erase flash ask first in a terminal. Without a terminal they need `--yes`.
+- A command that is not built yet is not in the help. Calling it is exit code 2 with the code `not_built`.
+- An option with an empty value, such as `--host "$UNSET"`, is an error. Otherwise the default device would be used instead.
+  An empty env variable counts as not set.
 
 ---
 
@@ -78,25 +81,29 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 - **`--json`** or `LUMICORE_JSON=1`: exactly one JSON document, with the device's own field names and unknown fields kept.
   Commands that run on, such as `effect dev` and `usb log`, print one object per line.
 - **Errors with `--json`** are `{"error": {"code": "...", "message": "...", "key": "..."}}` on stderr. `code` is the device's
-  if it sent one.
+  if it sent one, and then `line` can be there too. Commands of the CLI have codes such as `usage`, `no_host`, `no_token`, `unreachable`, `wrong_device`.
+- **Warnings with `--json`** are lines of their own on stderr, `{"warning": {"message": "..."}}`. Hints and notes for people are left out.
+  `--debug` lines are plain text and start with `debug: `.
+- A command without a result of the device still prints a document, such as `{"deleted": "desk"}`.
 - Nothing prompts unless stdin and stderr are both terminals, and never with `--json`.
 
 | Exit code | Meaning |
 |---|---|
 | 0 | Done |
-| 1 | Any other error |
+| 1 | Any other error. Also: another device than the profile's answers (`wrong_device`), an answer that is not Lumicore's, a "no" to a question |
 | 2 | Wrong usage, also no host |
 | 3 | The device cannot be reached, or the port cannot be opened |
 | 4 | Token missing or wrong |
 | 5 | The device refused the request |
 | 6 | The config was changed by someone else (412) |
 | 7 | The update was not confirmed or was rolled back |
+| 130 | Stopped with Ctrl-C |
 
 Commands, JSON fields and exit codes are an interface: tests cover them, and they change only with a note in the release.
 Fields can be added.
 
 - Device names, error texts and script metadata come from the network. In text output, control characters are escaped, so
-  they cannot send terminal sequences.
+  they cannot send terminal sequences. So are characters that change the direction of text. JSON has them as `\u` escapes.
 
 ---
 
@@ -130,12 +137,17 @@ The **token** comes from `--token-file <path>` (`-` is stdin), then `LUMICORE_TO
 - Giving both `--host` and `--profile` is an error, and so is a profile that does not exist.
 - Kong applies config resolvers after env variables, so a file would win over them. The CLI therefore resolves host and
   token in its own code, and does not use `kong.Configuration` for them.
+- `LUMICORE_TOKEN` is used with any host, also that of a profile, because the user has set it for this command.
+- Saving the file keeps fields that the CLI does not know, but not comments. An error in the file is reported with its line, never with its text.
 - The file is written atomically with mode 0600. The CLI warns if others can read it. `$XDG_CONFIG_HOME` is followed on
   macOS too, and Windows uses `%AppData%`.
 - `profile add` asks for the token, or takes `--token-file`, and checks it with `GET /auth`. It also stores the device's `id`.
   `profile list` shows whether there is a token, never the token itself.
+  - The device must be given with `--host`, and `LUMICORE_TOKEN` is not stored: what is in the environment could belong to another device.
+  - Without a terminal and `--token-file` it stores a profile without a token. If the device cannot be reached or refuses the token, nothing is stored.
+  - It does not make the new profile the default, also not the first one (D6). It prints the command for that.
 - If a profile has an `id`, commands with the token first compare it with `GET /info`. An address can move to another
-  device, which must not get the token.
+  device, which must not get the token. This also applies to a token from `--token-file` or `LUMICORE_TOKEN`, and again after a connection broke.
 - `401` never deletes a stored token.
 - The API is plain HTTP, so a sniffer on the network can read the token. `profile add` says so.
 
@@ -150,7 +162,8 @@ One package, `internal/api`, is the only code that speaks HTTP to a device.
 - One request at a time: the device has one server task and few sockets.
 - IPv4 first. `scripts/ota.sh` in the firmware forces it.
 - `busy` (503) means that nothing changed, so it is tried again up to 3 times. Broken connections are retried for reads only.
-- Redirects are refused, so that the token cannot be sent elsewhere.
+- Redirects are refused and `HTTP_PROXY` is ignored, so that the token cannot be sent elsewhere.
+- If a connection breaks during a change, the error says that the change may have been made.
 - `--debug` logs requests to stderr, without the token.
 - Lists are sent in parts. A body that breaks off is an error, never a shorter list.
 
@@ -295,6 +308,7 @@ internal/flash/      wrapper around espflasher
 **Tests**
 
 - The fake device in `internal/apitest` behaves like FW §6: token, `ETag`, error codes, restart, and an update with trial and rollback.
+- `LUMICORE_TEST_HOST=<address> go test ./internal/apitest` sends the same requests to a real device, to check that the fake one still behaves like it.
 - Golden files for help, text and JSON output of each command.
 - Improv and the token line are tested on recorded bytes, with a made-up token.
 - `scripts/device-test.sh` runs the built binary against a real board. It restores state and config afterwards. It uses the
@@ -318,7 +332,7 @@ A tag `v<version>` runs GoReleaser. CLI versions are independent of firmware ver
   script does not set it. A file downloaded with a browser is blocked at first, which the README explains.
 - The install script checks the SHA-256 and installs to `~/.local/bin` without `sudo`, unless told otherwise.
 - The container is for network commands. mDNS and USB do not work in it without extra options.
-- `lumicore version` also shows the firmware of the device if a host is set. The oldest supported firmware is the first
+- `lumicore version` also shows the firmware of the device if a host is set. If that does not answer, it is only a warning. The oldest supported firmware is the first
   release. If an endpoint is missing, the error names the firmware version instead of showing a bare 404.
 
 ---
@@ -341,7 +355,8 @@ Each ends in something that can be shown. C0 comes first and alone. C1 to C5 the
 
 **Working in parallel**
 
-- C0 registers every noun and leaves a stub file for each, so later threads rarely touch the same lines.
+- C0 registers every noun and leaves a stub file for each, so later threads rarely touch the same lines. `effect` and `device` are shared, so
+  each of their verbs is registered too. A stub leaves the help and its `Stub` field at the same time, so nobody edits `cli.go`.
 - `effect.go` is C1's. C2 uses `effect_dev.go` and `effect_files.go`. `device.go` is C0's, and C3 and C5 add their own files.
 - C4 starts with `--dir` and adds downloads and the LED step of `usb setup` when C3 is merged.
 - Only one thread can use a board at a time. C1, C2 and C5 need it briefly; C3 and C4 longest.
