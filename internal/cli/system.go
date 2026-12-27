@@ -12,16 +12,44 @@ import (
 	"github.com/andyshinn/lumicore-cli/internal/output"
 )
 
-// System is the Env of the real program. version is empty if this is not a release.
-func System(version string) Env {
-	if version == "" {
-		version = "dev"
-		if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
-			version = info.Main.Version // go install, or the commit
+// Build is what is known about this binary. All fields are empty if it is not a release.
+type Build struct {
+	Version string
+	Commit  string
+	Date    string // of the commit, so that the same source gives the same binary
+}
+
+// orFromGo fills in what Go stores in a binary that is not a release.
+func (b Build) orFromGo() Build {
+	if b.Version != "" {
+		return b
+	}
+	b.Version = "dev"
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return b
+	}
+	if info.Main.Version != "" && info.Main.Version != "(devel)" {
+		b.Version = info.Main.Version // go install, or the commit
+	}
+	for _, setting := range info.Settings {
+		switch setting.Key {
+		case "vcs.revision":
+			b.Commit = setting.Value
+		case "vcs.time":
+			b.Date = setting.Value
 		}
 	}
+	return b
+}
+
+// System is the Env of the real program.
+func System(build Build) Env {
+	build = build.orFromGo()
 	return Env{
-		Version: version,
+		Version: build.Version,
+		Commit:  build.Commit,
+		Date:    build.Date,
 		Getenv:  os.Getenv,
 		OS:      runtime.GOOS,
 		Browse:  discover.Browse,

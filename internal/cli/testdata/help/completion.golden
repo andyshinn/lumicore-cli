@@ -1,0 +1,24 @@
+Usage: lumicore completion <shell> [flags]
+
+Completion for a shell.
+
+The packages and the Homebrew cask install the completion. Otherwise add a line
+to the start file of the shell:
+
+    bash        eval "$(lumicore completion bash)"
+    zsh         eval "$(lumicore completion zsh)"    # after compinit
+    fish        lumicore completion fish | source
+    powershell  lumicore completion powershell | Out-String | Invoke-Expression
+
+Arguments:
+  <shell>    bash, zsh, fish or powershell.
+
+Flags:
+  -h, --help               Show context-sensitive help.
+      --host=ADDRESS       Address of the device ($LUMICORE_HOST).
+      --profile=NAME       Use the device of this profile ($LUMICORE_PROFILE).
+      --token-file=PATH    Read the token of the device from this file, - for
+                           stdin (or $LUMICORE_TOKEN).
+      --json               Write JSON ($LUMICORE_JSON=1).
+      --yes                Do not ask before deleting or replacing something.
+      --debug              Show the requests on stderr, without the token.

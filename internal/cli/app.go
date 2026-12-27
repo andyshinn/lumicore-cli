@@ -20,6 +20,8 @@ type Env struct {
 	Streams output.Streams
 	Getenv  func(string) string
 	Version string
+	Commit  string // empty if unknown, like Date
+	Date    string
 
 	// For tests. nil: the real ones.
 	Clock    *Clock

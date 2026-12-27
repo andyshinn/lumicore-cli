@@ -29,13 +29,13 @@ func (*StateGetCmd) Run(app *App) error {
 
 // StateSetCmd is "state set". The device checks the ranges, except those of our own types.
 type StateSetCmd struct {
-	Power      *OnOff      `help:"on or off." placeholder:"on|off"`
+	Power      *OnOff      `help:"on or off." placeholder:"on|off" values:"on,off"`
 	Brightness *Brightness `help:"0 to 255, or 0% to 100%." placeholder:"N|N%"`
 	FPS        *int        `help:"Target frame rate." placeholder:"N"`
 	SwitchMS   *int        `name:"switch-ms" help:"Transition time when the effect changes." placeholder:"MS"`
 	ValueMS    *int        `name:"value-ms" help:"Transition time when a value changes." placeholder:"MS"`
-	Interrupt  *string     `help:"What a new change does to a running transition: blend, finish or cut." placeholder:"MODE"`
-	Dither     *string     `help:"When to dither: fades, always, off or fixed." placeholder:"MODE"`
+	Interrupt  *string     `help:"What a new change does to a running transition: blend, finish or cut." placeholder:"MODE" values:"blend,finish,cut"`
+	Dither     *string     `help:"When to dither: fades, always, off or fixed." placeholder:"MODE" values:"fades,always,off,fixed"`
 
 	TransitionMS *int `name:"transition-ms" help:"Transition time for this change only." placeholder:"MS"`
 }

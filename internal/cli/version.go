@@ -15,6 +15,8 @@ type VersionCmd struct{}
 
 type versionResult struct {
 	Version  string `json:"version"`
+	Commit   string `json:"commit"` // empty if unknown, like Date
+	Date     string `json:"date"`   // of the commit
 	Platform string `json:"platform"`
 	Device   any    `json:"device"` // null if none was chosen or it does not answer
 }
@@ -22,7 +24,10 @@ type versionResult struct {
 // Run shows the version. A device that does not answer is only a warning: the command is there to find
 // out what is wrong.
 func (*VersionCmd) Run(app *App) error {
-	result := versionResult{Version: app.env.Version, Platform: runtime.GOOS + "/" + runtime.GOARCH}
+	result := versionResult{
+		Version: app.env.Version, Commit: app.env.Commit, Date: app.env.Date,
+		Platform: runtime.GOOS + "/" + runtime.GOARCH,
+	}
 	firmware := ""
 	client, err := app.Client()
 	var choice *profile.Error
@@ -50,6 +55,9 @@ func (*VersionCmd) Run(app *App) error {
 	}
 	return app.Out.Result(result, func(t *output.Text) {
 		t.Line("lumicore %s (%s)", result.Version, result.Platform)
+		if result.Commit != "" {
+			t.Line("commit %s, %s", result.Commit, result.Date)
+		}
 		if firmware != "" {
 			t.Line("firmware %s (%s)", firmware, client.Host())
 		}

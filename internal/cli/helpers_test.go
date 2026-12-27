@@ -105,6 +105,8 @@ type result struct {
 func (s *session) streams(out, err *bytes.Buffer) Env {
 	return Env{
 		Version: "1.2.3",
+		Commit:  "0123456789abcdef0123456789abcdef01234567",
+		Date:    "2027-01-02T03:04:05Z",
 		Getenv:  func(name string) string { return s.env[name] },
 		Clock:   s.clock, Releases: s.releases,
 		Edit: func(_ Env, path string) error {
