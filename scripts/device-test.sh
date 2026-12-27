@@ -15,6 +15,8 @@ tmp=$(mktemp -d) && [[ $tmp == /* && -d $tmp ]] || {
     exit 1
 }
 export XDG_CONFIG_HOME=$tmp AppData=$tmp LUMICORE_HOST=$host
+# No proxy and no config of curl: either could get the token, or send requests to something else.
+curl() { command curl -q --noproxy '*' "$@"; }
 failed=0
 state=  # to put back
 slug=   # to delete
@@ -68,7 +70,10 @@ check() {
 
 # --- state (C0)
 
-original=$(curl -sf -m 15 "http://$host/api/v1/state") || { echo "no answer from $host" >&2; exit 1; }
+if ! original=$(curl -sf -m 15 "http://$host/api/v1/state") || ! jq -e 'has("brightness")' <<<"$original" >/dev/null; then
+    echo "no answer from $host" >&2
+    exit 1
+fi
 state=$original
 
 check 0 '.id | test("^[0-9a-f]{12}$")' device info
