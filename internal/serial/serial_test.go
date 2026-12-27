@@ -152,7 +152,7 @@ func TestToken(t *testing.T) {
 func TestImprov(t *testing.T) {
 	b := usbtest.New()
 	conn := open(t, b)
-	device, err := conn.Identify(t.Context())
+	device, err := conn.Identify(t.Context(), time.Second)
 	if want := (serial.Device{Firmware: "Lumicore", Version: "0.1.0", Chip: "esp32", Name: "Lumicore"}); err != nil || device != want {
 		t.Errorf("got %+v, %v", device, err)
 	}
@@ -196,11 +196,20 @@ func TestPortIsBackAfterAReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.Unplug(1)
-	if _, err := conn.Identify(t.Context()); err != nil {
+	if _, err := conn.Identify(t.Context(), time.Second); err != nil {
 		t.Error(err)
 	}
 	if got := b.Did(); got != "open, reset, open" {
 		t.Errorf("steps: %s", got)
+	}
+}
+
+func TestIdentifyDoesNotReset(t *testing.T) {
+	b := usbtest.New()
+	b.Firmware = ""
+	var e *serial.Error
+	if _, err := open(t, b).Identify(t.Context(), 30*time.Millisecond); !errors.As(err, &e) || e.Code != "no_answer" || b.Did() != "open" {
+		t.Errorf("got %v, %s", err, b.Did())
 	}
 }
 

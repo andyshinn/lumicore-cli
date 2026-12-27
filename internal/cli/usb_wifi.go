@@ -25,8 +25,17 @@ type network struct {
 	given    bool // the password was given, and can be empty
 }
 
-// prepare reads what must be known if nobody can be asked, so that nothing starts without it.
+// prepare reads what must be known if nobody can be asked, and checks what is given, so that nothing starts
+// with less.
 func (f *wifiFlags) prepare(app *App) (network, error) {
+	n, err := f.read(app)
+	if err == nil {
+		err = serial.CheckNetwork(n.ssid, n.password)
+	}
+	return n, err
+}
+
+func (f *wifiFlags) read(app *App) (network, error) {
 	n := network{ssid: f.SSID, password: app.env.Getenv(passwordEnv)}
 	n.given = n.password != ""
 	if app.Out.Interactive() {
@@ -133,6 +142,12 @@ func join(app *App, conn *serial.Conn, wanted network) (joined, error) {
 			wanted.password, wanted.given = "", false
 			continue
 		}
+		var wrong *serial.Error
+		if errors.As(err, &wrong) && wrong.Code == "too_long" && app.Out.Interactive() && try < tries {
+			app.Out.Note("%s", wrong.Message)
+			wanted.password, wanted.given = "", false
+			continue
+		}
 		if err != nil {
 			return joined{}, err
 		}
@@ -167,7 +182,7 @@ func (c *USBWifiCmd) Run(app *App) error {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	if _, err := identify(app, conn); err != nil {
+	if _, err := identify(app, conn, false); err != nil {
 		return err
 	}
 	result, err := join(app, conn, wanted)

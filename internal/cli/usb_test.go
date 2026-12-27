@@ -51,7 +51,7 @@ func TestUSBChoosesThePort(t *testing.T) {
 	s.fails(output.ExitUnreachable, "port_not_found", "usb", "token", "--port", "nope")
 	steps := b.Did()
 	for _, option := range []string{"--host", "--profile", "--token-file"} {
-		for _, command := range []string{"flash", "wifi", "token", "log", "setup"} {
+		for _, command := range []string{"list", "flash", "wifi", "token", "log", "setup"} {
 			s.fails(output.ExitUsage, "usage", "usb", command, option, "x")
 		}
 	}
@@ -300,7 +300,7 @@ func TestUSBSetupSkips(t *testing.T) {
 	s, b, _ := ready(t)
 	b.SSID = "Example"
 	s.must("usb", "setup", "--skip", "flash,wifi", "--name", "desk")
-	if got := b.Did(); got != "open, reset" {
+	if got := b.Did(); got != "loader, start, open" {
 		t.Errorf("steps: %s", got)
 	}
 	s, b, _ = ready(t)
@@ -329,34 +329,83 @@ func TestUSBSetupChecksFirst(t *testing.T) {
 	s.fails(output.ExitUsage, "usage", append(all, "--skip", "nope")...)
 	s.writeConfig("[profiles.desk]\nhost = \"192.0.2.1\"\n")
 	s.fails(output.ExitUsage, "confirmation_needed", all...)
+	erase := []string{"usb", "setup", "--name", "new", "--erase", "--yes", "--dir", folder, "--ssid"}
+	s.fails(output.ExitUsage, "too_long", append(erase, strings.Repeat("x", 33))...)
+	s.env["LUMICORE_WIFI_PASSWORD"] = strings.Repeat("x", 65)
+	s.fails(output.ExitUsage, "too_long", append(erase, "Example")...)
+	s.fails(output.ExitUsage, "too_long", "usb", "wifi", "--ssid", "Example")
 	if b.Did() != "" {
 		t.Errorf("the board was used: %s", b.Did())
 	}
 }
 
+// A board with built-in USB takes its port away when it starts, and new firmware needs some time to answer.
+func TestUSBSetupWaitsForTheFirstStart(t *testing.T) {
+	s, b, _ := ready(t)
+	b.Gone, b.Deaf = 2, 1
+	s.must("usb", "setup", "--skip", "profile", "--ssid", "Example", "--erase", "--yes", "--dir", usbtest.Release(t, nil))
+	if got := b.Did(); !strings.HasSuffix(got, "start, open, join Example") || strings.Contains(got, "reset") {
+		t.Errorf("steps: %s", got)
+	}
+}
+
+func TestUSBSetupCanceledAfterErasing(t *testing.T) {
+	s, b, _ := ready(t)
+	s.terminal, s.input = true, ""
+	r := s.run("usb", "setup", "--name", "desk", "--erase", "--yes", "--dir", usbtest.Release(t, nil))
+	if r.exit != output.ExitError || strings.Contains(r.err, "nothing was changed") || !strings.Contains(r.err, "The firmware is installed. Go on with:") {
+		t.Errorf("got %+v", r)
+	}
+	if !strings.Contains(b.Did(), "erase") {
+		t.Errorf("steps: %s", b.Did())
+	}
+}
+
+func TestUSBWifiAsksAgainIfTooLong(t *testing.T) {
+	s, b := board(t)
+	s.terminal, s.input, s.secret = true, strings.Repeat("x", 33)+"\n1\n", b.Password
+	if r := s.must("usb", "wifi"); !strings.Contains(r.err, "at most 32 bytes") {
+		t.Errorf("got %s", r.err)
+	}
+}
+
 func TestUSBSetupSaysHowToGoOn(t *testing.T) {
 	folder := usbtest.Release(t, nil)
-	setup := func(s *session) result {
+	run := func(s *session) result {
 		return s.run("usb", "setup", "--name", "desk", "--ssid", "Example", "--keep", "--dir", folder)
 	}
 	s, _, _ := ready(t)
 	s.env["LUMICORE_WIFI_PASSWORD"] = "wrong"
-	r := setup(s)
+	r := run(s)
 	want := "Go on with: lumicore usb setup --port " + usbtest.Port + " --skip flash --name desk\n"
 	if r.exit != output.ExitRefused || !strings.HasSuffix(r.err, want) {
 		t.Errorf("got %+v", r)
 	}
 
+	// It is not in a network, so the step must not be left out again. The wait for one is long.
+	step := &setup{app: &App{}, port: "p", name: "desk", skip: []string{stepWifi}}
+	if e := explain(step.goOn(step.noNetwork(), stepFlash)); !strings.HasSuffix(e.Hint, "--port p --skip flash --name desk") {
+		t.Errorf("got %q", e.Hint)
+	}
+
 	s, _, d := ready(t)
 	d.Update(func(d *apitest.Device) { d.Token = "another" })
-	if r := setup(s); r.exit != output.ExitToken || !strings.Contains(r.err, "--skip flash,wifi --name desk") {
+	if r := run(s); r.exit != output.ExitToken || !strings.Contains(r.err, "--skip flash,wifi --name desk") {
 		t.Errorf("got %+v", r)
 	}
 	d.Update(func(d *apitest.Device) { d.Info.ID = "ffffffffffff" })
 	before := len(d.Requests())
-	if r := setup(s); r.exit != output.ExitError || !strings.Contains(r.err, "ffffffffffff") {
+	if r := run(s); r.exit != output.ExitError || !strings.Contains(r.err, "ffffffffffff") {
 		t.Errorf("got %+v", r)
 	}
+	for _, r := range d.Requests()[before:] {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("another device got the token")
+		}
+	}
+	// Also if the firmware is there already: the id comes from the board, not from what answers.
+	before = len(d.Requests())
+	s.fails(output.ExitError, "wrong_device", "usb", "setup", "--name", "desk", "--ssid", "Example", "--skip", "flash")
 	for _, r := range d.Requests()[before:] {
 		if r.Header.Get("Authorization") != "" {
 			t.Error("another device got the token")

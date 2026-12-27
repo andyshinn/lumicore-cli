@@ -10,8 +10,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -80,11 +82,46 @@ type logger func(string)
 
 func (l logger) Logf(format string, args ...any) { l(fmt.Sprintf(format, args...)) }
 
-// openPort is the port that the library has open now, so that it can be taken away on Ctrl-C.
+// openPort is the port that the library has open now, so that it can be taken away on Ctrl-C. The library opens
+// a port again when it is gone after a reset, and then it must still be the same board.
 type openPort struct {
+	name  string
+	board serial.Port // at the start. Without the IDs on macOS
+	ports func() ([]serial.Port, error)
+	dial  func(string, *driver.Mode) (driver.Port, error)
+
 	mu     sync.Mutex
 	port   driver.Port
 	closed bool
+}
+
+func newPort(name string) *openPort {
+	o := &openPort{name: name, ports: serial.Ports, dial: driver.Open}
+	o.board, _ = o.find()
+	return o
+}
+
+func (o *openPort) find() (serial.Port, bool) {
+	ports, err := o.ports()
+	if err != nil {
+		return serial.Port{}, false
+	}
+	i := slices.IndexFunc(ports, func(p serial.Port) bool { return p.Name == o.name })
+	if i < 0 {
+		return serial.Port{}, false
+	}
+	return ports[i], true
+}
+
+// usbPorts is what the library may know about USB: only the chosen port. If it saw others, it could take one
+// of them after a reset. It also does not get to know about USB-OTG, because it would restart the board and then
+// look for a port with another name, which nobody can tell from that of another board.
+func (o *openPort) usbPorts() ([]espflasher.USBPort, error) {
+	const espressif, serialJTAG = "303a", "1001"
+	if o.board.VID == espressif && o.board.PID != serialJTAG {
+		return nil, nil
+	}
+	return []espflasher.USBPort{{Name: o.name, VID: o.board.VID, PID: o.board.PID}}, nil
 }
 
 func (o *openPort) open(name string, mode *driver.Mode) (driver.Port, error) {
@@ -93,7 +130,22 @@ func (o *openPort) open(name string, mode *driver.Mode) (driver.Port, error) {
 	if o.closed {
 		return nil, context.Canceled
 	}
-	port, err := driver.Open(name, mode)
+	changed := &serial.Error{
+		Port: o.name, Code: "port_changed", Message: fmt.Sprintf("another board is on the port %s now", o.name),
+	}
+	if name != o.name {
+		return nil, changed
+	}
+	if o.port != nil && o.board.VID != "" {
+		now, found := o.find()
+		if !found {
+			return nil, serial.Explain(name, fs.ErrNotExist)
+		}
+		if now != o.board {
+			return nil, changed
+		}
+	}
+	port, err := o.dial(name, mode)
 	if err != nil {
 		return nil, serial.Explain(name, err)
 	}
@@ -142,8 +194,9 @@ func do[T any](ctx context.Context, port *openPort, work func() (T, error)) (T, 
 
 // Open restarts the board on a port into its loader and finds out which chip it is. log can be nil.
 func Open(ctx context.Context, connect Connect, port string, log func(string)) (*Chip, error) {
-	c := &Chip{name: port, port: &openPort{}, options: espflasher.DefaultOptions()}
+	c := &Chip{name: port, port: newPort(port), options: espflasher.DefaultOptions()}
 	c.options.SerialOpener = c.port.open
+	c.options.ListUSBPorts = c.port.usbPorts
 	if log != nil {
 		c.options.Logger = logger(log)
 	}
@@ -225,8 +278,22 @@ func restart(port string) {
 	}
 }
 
-// Check tells whether an image can be installed here. Nothing is changed.
+// ReadID returns the id of the device on a port, as in GET /info. The chip tells it without its firmware, which
+// starts again after that.
+func ReadID(ctx context.Context, connect Connect, port string, log func(string)) (string, error) {
+	chip, err := Open(ctx, connect, port, log)
+	if err != nil {
+		return "", err
+	}
+	chip.Close()
+	return chip.ID, nil
+}
+
+// Check tells whether an image can be installed here. Nothing is changed. Call it before Erase.
 func (c *Chip) Check(image *Image) error {
+	if err := image.check(c.Model); err != nil {
+		return err
+	}
 	if c.FlashSize == 0 {
 		return &Error{Code: "flash_size_unknown", Message: "the size of the flash is not known, so nothing was written"}
 	}

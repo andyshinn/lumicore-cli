@@ -162,10 +162,8 @@ func (o *Output) Confirm(ctx context.Context, yes bool, format string, args ...a
 	case "y", "yes":
 		return nil
 	}
-	return errCanceled
+	return &Error{Exit: ExitError, Code: "canceled", Message: "canceled, nothing was changed"}
 }
-
-var errCanceled = &Error{Exit: ExitError, Code: "canceled", Message: "canceled, nothing was changed"}
 
 // Ask asks for a line of text. Check Interactive first. An empty answer is initial, which is shown if
 // there is one. The end of the input cancels.
@@ -181,7 +179,8 @@ func (o *Output) Ask(ctx context.Context, prompt, initial string) (string, error
 	answer, err := o.readLine(ctx)
 	if errors.Is(err, io.EOF) && answer == "" {
 		o.errLine("")
-		return "", errCanceled
+		// Not that nothing was changed: only the command knows that.
+		return "", &Error{Exit: ExitError, Code: "canceled", Message: "canceled"}
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		return "", err

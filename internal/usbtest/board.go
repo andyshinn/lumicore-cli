@@ -7,6 +7,7 @@ import (
 	"crypto/md5"
 	"crypto/sha256"
 	_ "embed" // for the log
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -57,6 +58,9 @@ type Board struct {
 	// Block holds the loader up in the step Fail until the channel is closed.
 	Block chan struct{}
 
+	Gone int // so many times the port cannot be opened after the loader has started the firmware
+	Deaf int // so many requests get no answer
+
 	// Steps are what was done to it: "open", "reset", "loader", "erase", "write <offset>", "start", "join <ssid>".
 	Steps []string
 
@@ -65,6 +69,8 @@ type Board struct {
 	held   bool // in reset
 	gpio0  bool // is low, so a reset ends in the loader
 	broken int  // the next reads that fail
+
+	started bool // by the loader
 }
 
 // New makes a board with a running firmware that is in no network.
@@ -111,7 +117,13 @@ func (b *Board) open(port string) (serial.Line, error) {
 	if port != Port {
 		return nil, serial.Explain(port, os.ErrNotExist)
 	}
-	b.did("open")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.started && b.Gone > 0 {
+		b.Gone--
+		return nil, serial.Explain(port, os.ErrNotExist)
+	}
+	b.Steps = append(b.Steps, "open")
 	return (*line)(b), nil
 }
 
@@ -213,6 +225,10 @@ func (b *Board) answer(packet *serial.Packet) {
 	command, texts, ok := packet.Texts()
 	if packet.Type != serial.PacketRPC || !ok {
 		b.send(serial.PacketError, serial.ErrorInvalidRPC)
+		return
+	}
+	if b.Deaf > 0 {
+		b.Deaf--
 		return
 	}
 	b.send(serial.PacketError, serial.ErrorNone)
@@ -319,6 +335,7 @@ func (l *loader) FlashImage(data []byte, offset uint32, progress flash.Progress)
 		return err
 	}
 	copy(l.b.Flash[offset:], data)
+	l.b.Firmware = "Lumicore"
 	progress(len(data), len(data))
 	return nil
 }
@@ -335,11 +352,57 @@ func (l *loader) Reset() {
 	l.b.did("start")
 	l.b.mu.Lock()
 	defer l.b.mu.Unlock()
-	l.b.Firmware = "Lumicore"
+	l.b.started = true
 	l.b.start()
 }
 
 func (l *loader) Close() error { return nil }
+
+// content makes a part with what the CLI checks in it: the header of a program, or a partition table.
+func content(chip, kind string, size int) []byte {
+	data := bytes.Repeat([]byte(chip+kind), size)[:size]
+	switch kind {
+	case "bootloader", "app":
+		copy(data, []byte{0xe9, 3, 2, 0x20, 0x3c, 6, 8, 0x40, 0xee, 0, 0, 0, 0, 0})
+		if chip == "esp32s3" {
+			data[3], data[12] = 0x3f, 9
+		}
+	case "partition-table":
+		slot, storage := uint32(0x180000), uint32(0xe0000)
+		if chip == "esp32s3" {
+			slot, storage = 0x280000, 0x2e0000
+		}
+		return Table(
+			Partition{1, 2, 0x9000, 0x6000, "nvs"}, Partition{1, 1, 0xf000, 0x1000, "phy_init"},
+			Partition{1, 0, 0x10000, 0x2000, "otadata"}, Partition{0, 0x10, 0x20000, slot, "ota_0"},
+			Partition{0, 0x11, 0x20000 + slot, slot, "ota_1"}, Partition{1, 0x83, 0x20000 + 2*slot, storage, "storage"},
+		)
+	}
+	return data
+}
+
+// Partition is an entry of a partition table.
+type Partition struct {
+	Type, Subtype byte
+	Offset, Size  uint32
+	Name          string
+}
+
+// Table makes a binary partition table, as ESP-IDF does.
+func Table(partitions ...Partition) []byte {
+	var table []byte
+	for _, p := range partitions {
+		entry := []byte{0xaa, 0x50, p.Type, p.Subtype}
+		entry = binary.LittleEndian.AppendUint32(entry, p.Offset)
+		entry = binary.LittleEndian.AppendUint32(entry, p.Size)
+		entry = append(append(entry, p.Name...), make([]byte, 20-len(p.Name))...)
+		table = append(table, entry...)
+	}
+	sum := md5.Sum(table)
+	table = append(append(table, 0xeb, 0xeb), bytes.Repeat([]byte{0xff}, 14)...)
+	table = append(table, sum[:]...)
+	return append(table, bytes.Repeat([]byte{0xff}, 3072-len(table))...)
+}
 
 // Release writes the files of a small release for a classic ESP32 and an ESP32-S3. change can change the
 // manifest before it is written.
@@ -354,7 +417,7 @@ func Release(t testing.TB, change func(manifest map[string]any)) string {
 		}{
 			{"bootloader", bootloader, 5000}, {"partition-table", 0x8000, 3072}, {"otadata", 0x10000, 8192}, {"app", 0x20000, 100001},
 		} {
-			data := bytes.Repeat([]byte(name+part.kind), part.size)[:part.size]
+			data := content(name, part.kind, part.size)
 			sum := sha256.Sum256(data)
 			file := "lumicore-" + name + "-" + part.kind + ".bin"
 			if err := os.WriteFile(filepath.Join(folder, file), data, 0o644); err != nil {

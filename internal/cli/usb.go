@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"errors"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/andyshinn/lumicore-cli/internal/api"
 	"github.com/andyshinn/lumicore-cli/internal/flash"
@@ -32,11 +34,19 @@ type usbPort struct {
 	Port string `help:"Serial port, if there are several ($$LUMICORE_PORT)." placeholder:"PORT"`
 }
 
+// noDevice refuses the options for a device in the network. With --host somebody means that device, and the
+// board on the port can be another one.
+func noDevice(app *App) error {
+	if app.Host != "" || app.Profile != "" || app.TokenFile != "" {
+		return output.Usage("--host, --profile and --token-file cannot be used here: usb commands are for the board on a serial port")
+	}
+	return nil
+}
+
 // choose returns the port to use. Call it before anything else.
 func (p usbPort) choose(app *App) (string, error) {
-	// With --host somebody means that device, and the board on the port can be another one.
-	if app.Host != "" || app.Profile != "" || app.TokenFile != "" {
-		return "", output.Usage("--host, --profile and --token-file cannot be used here: usb commands are for the board on a serial port")
+	if err := noDevice(app); err != nil {
+		return "", err
 	}
 	if p.Port != "" {
 		return p.Port, nil
@@ -69,9 +79,26 @@ func (p usbPort) choose(app *App) (string, error) {
 	}
 }
 
-// identify makes sure that Lumicore runs on the board.
-func identify(app *App, conn *serial.Conn) (serial.Device, error) {
-	device, err := conn.Identify(app.Ctx)
+const (
+	answerTime     = 12 * time.Second // of firmware that runs, or that was just reset
+	firstStartTime = time.Minute      // of new firmware, which makes its file system
+)
+
+// identify makes sure that Lumicore runs on the board. If nothing answers, it resets the board once. That must not
+// happen while new firmware starts for the first time.
+func identify(app *App, conn *serial.Conn, starting bool) (serial.Device, error) {
+	wait := answerTime
+	if starting {
+		wait = firstStartTime
+	}
+	device, err := conn.Identify(app.Ctx, wait)
+	var silent *serial.Error
+	if !starting && errors.As(err, &silent) && silent.Code == "no_answer" {
+		if err := conn.Reset(app.Ctx); err != nil {
+			return device, err
+		}
+		device, err = conn.Identify(app.Ctx, wait)
+	}
 	if err == nil && device.Firmware != "Lumicore" {
 		err = &output.Error{
 			Exit: output.ExitError, Code: "wrong_firmware",
@@ -98,6 +125,9 @@ type USBListCmd struct{}
 
 // Run lists the ports.
 func (*USBListCmd) Run(app *App) error {
+	if err := noDevice(app); err != nil {
+		return err
+	}
 	ports, err := app.env.USB.Ports()
 	if err != nil {
 		return err

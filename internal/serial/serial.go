@@ -26,7 +26,7 @@ const (
 // Error is a port that cannot be used, or a device that does not answer on it.
 type Error struct {
 	Port    string
-	Code    string // stable: port_not_found, port_busy, port_denied, port_failed, port_lost, no_answer
+	Code    string // stable: port_not_found, port_busy, port_denied, port_failed, port_lost, port_changed, no_answer
 	Message string
 	Hint    string
 }
@@ -63,6 +63,19 @@ func OpenWith(port string, open func(string) (Line, error)) (*Conn, error) {
 	c := &Conn{port: port, line: line, open: open}
 	c.split.restart() // it can be in the middle of a line
 	return c, nil
+}
+
+// OpenAgain is open for a port that can be gone for some seconds, because the board has just started.
+func OpenAgain(ctx context.Context, port string, open func(string) (*Conn, error)) (*Conn, error) {
+	for end := time.Now().Add(reopenTime); ; {
+		conn, err := open(port)
+		if err == nil || time.Now().After(end) {
+			return conn, err
+		}
+		if err := sleep(ctx, reopenWait); err != nil {
+			return nil, err
+		}
+	}
 }
 
 func openLine(port string) (Line, error) {

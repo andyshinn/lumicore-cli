@@ -94,12 +94,8 @@ func (c *USBFlashCmd) Run(app *App) error {
 
 // install writes a release to the board and starts it.
 func install(app *App, port string, release flash.Release, erase bool) (*flashResult, error) {
-	var log func(string)
-	if app.Debug {
-		log = app.Out.Debug
-	}
 	app.Out.Note("Connecting to the board")
-	chip, err := flash.Open(app.Ctx, app.env.USB.Flash, port, log)
+	chip, err := flash.Open(app.Ctx, app.env.USB.Flash, port, app.flashLog())
 	if err != nil {
 		return nil, err
 	}
@@ -135,4 +131,12 @@ func write(app *App, chip *flash.Chip, image *flash.Image, erase bool) error {
 	bar := app.Out.Progress("Writing", image.Bytes())
 	defer bar.Done()
 	return chip.Write(app.Ctx, image, bar.Set)
+}
+
+// flashLog is the log of the library, for --debug.
+func (a *App) flashLog() func(string) {
+	if a.Debug {
+		return a.Out.Debug
+	}
+	return nil
 }

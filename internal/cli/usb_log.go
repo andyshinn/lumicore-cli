@@ -7,7 +7,10 @@ import (
 	"github.com/andyshinn/lumicore-cli/internal/serial"
 )
 
-const buttonTime = time.Minute
+const (
+	tokenTime  = 30 * time.Second // it comes at the start and 10 s later
+	buttonTime = time.Minute
+)
 
 // USBTokenCmd is "usb token".
 type USBTokenCmd struct {

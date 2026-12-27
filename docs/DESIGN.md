@@ -261,7 +261,17 @@ Not tried: ESP32-S3, Windows and Linux.
 - The CLI never depends on reading flash. After each part it asks the chip for the MD5 of what is in the flash, and compares it with the
   file. The library does that too, but goes on if it gets no answer.
 - All parts, offsets and flash settings come from `manifest.json`, never from constants here. Each file's SHA-256 is checked first.
-- The chip must be in the manifest, and its flash at least `min_flash_size`. A flash of unknown size is refused. All this is checked before anything is erased.
+- **Before anything is erased** the CLI checks the bytes of the parts, whatever the manifest says about them:
+  - There are exactly the four parts `bootloader`, `partition-table`, `otadata` and `app`, at places where the chip finds them.
+  - The headers of bootloader and app are for this chip, with the flash settings of the manifest.
+  - OTA data and app are in their own partitions, and no part touches another one, such as NVS or LittleFS. All partitions fit into `min_flash_size`, and that
+    into the flash of the board. A flash of unknown size is refused.
+  - It knows the chips `esp32` and `esp32s3`. Firmware for another one needs a new version of the CLI.
+  - This is about the partition table of the release. What table is on the board now is not known (`--keep`).
+- **The board must stay the same.** The library opens the port again when it is gone after a reset, and could take that of another board. So it only gets
+  to know the chosen port, and with another name, or on Linux and Windows with another USB ID or serial number, it is refused (`port_changed`). macOS only has the name.
+- **Boards that cannot be flashed at once:** those whose running program uses the USB-OTG of the chip (vendor `303a`, product other than `1001`). They come back under another
+  port after a reset, which nobody can tell from another board. Hold BOOT, press RESET, and choose the port that appears then. (Not tried)
 - The library rewrites the flash size in image headers to the detected one. The CLI passes the manifest's settings
   explicitly, so that what is written is what was released.
 - `--dir` takes a folder with the files of a release, as `scripts/release.py` makes them.
@@ -289,7 +299,7 @@ Not tried: ESP32-S3, Windows and Linux.
 - `usb wifi [--ssid S]` joins through Improv: scan, choose, connect, and print the address. The password is asked for, or comes from
   `LUMICORE_WIFI_PASSWORD` or stdin. It has no flag, and is never logged or stored. For a network without a password a script sends an
   empty line; no line at all is an error.
-- If nothing answers, the board is reset once. Firmware that has Improv but is not Lumicore is refused.
+- If nothing answers, `usb wifi` resets the board once. Firmware that has Improv but is not Lumicore is refused.
 - With a wrong password the device keeps the network that it had. In a terminal the CLI asks again, three times in all.
 - `usb token` prints the token. It resets the board and reads the line `API token: ` (FW §6), or with `--no-reset` waits a minute for a long
   press of the button. The token is the only thing on stdout.
@@ -300,9 +310,10 @@ Not tried: ESP32-S3, Windows and Linux.
   left out with `--skip flash,wifi,profile`, and a failure says which command goes on from there.
   - What can be asked before the work starts is asked then: the name of the profile, and erase or keep. In a script everything that is missing is
     an error before the board is touched.
-  - After flashing it does not reset the board, because the first start makes the file system. It takes the token from the
-    line that comes 10 s after the start.
-  - The `id` from the chip must be the one at the new address before that gets the token.
+  - After flashing it does not reset the board, because the first start makes the file system. It waits up to a minute for an answer, and takes the token from the
+    line that comes 10 s after the start. The port can be gone for up to 10 s.
+  - The `id` from the chip must be the one at the new address before that gets the token. The firmware does not tell its `id` on the port, so with
+    `--skip flash` the CLI asks the chip through its loader, which restarts the device.
   - As with `profile add`, the new profile is not made the default.
   - **LEDs (not built yet, needs C3):** pixel type, data pin, LED count and colour order, with the device's current values as defaults. They are sent as in
     §5.3, followed by a restart. The device checks the pins, and its error leads back to the question.

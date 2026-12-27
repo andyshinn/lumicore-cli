@@ -16,7 +16,9 @@ func listPorts() ([]Port, error) {
 	var ports []Port
 	for _, p := range all {
 		if p.IsUSB {
-			ports = append(ports, Port{Name: p.Name, VID: strings.ToLower(p.VID), PID: strings.ToLower(p.PID), Product: p.Product})
+			ports = append(ports, Port{
+				Name: p.Name, VID: strings.ToLower(p.VID), PID: strings.ToLower(p.PID), Product: p.Product, Serial: p.SerialNumber,
+			})
 		}
 	}
 	return ports, nil

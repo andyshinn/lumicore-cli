@@ -11,6 +11,7 @@ type Port struct {
 	VID     string `json:"vid,omitempty"` // of the USB device, 4 hex digits. Not known on macOS
 	PID     string `json:"pid,omitempty"`
 	Product string `json:"product,omitempty"`
+	Serial  string `json:"-"` // to recognize it again
 }
 
 // Ports lists the ports that can be a board, sorted by name.

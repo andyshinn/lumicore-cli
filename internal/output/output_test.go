@@ -173,7 +173,7 @@ func TestAsk(t *testing.T) {
 	}
 	var b buffers
 	var e *Error
-	if _, err := New(terminal(&b, ""), false).Ask(t.Context(), "Name", "first"); !errors.As(err, &e) || e.Code != "canceled" {
+	if _, err := New(terminal(&b, ""), false).Ask(t.Context(), "Name", "first"); !errors.As(err, &e) || e.Code != "canceled" || strings.Contains(e.Message, "nothing") {
 		t.Errorf("at the end of the input: %v", err)
 	}
 	if _, err := New(pipe(&b), false).Ask(t.Context(), "Name", ""); !errors.As(err, &e) || e.Exit != ExitUsage {

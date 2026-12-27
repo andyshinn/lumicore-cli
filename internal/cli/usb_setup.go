@@ -22,7 +22,6 @@ const (
 
 const (
 	rejoinTime = 30 * time.Second // to be back in a network after a start
-	tokenTime  = 30 * time.Second
 	reachTries = 5
 )
 
@@ -44,7 +43,7 @@ func (*USBSetupCmd) Help() string {
 
 type setupResult struct {
 	Port    string  `json:"port"`
-	ID      string  `json:"id,omitempty"` // not known without flash and profile
+	ID      string  `json:"id,omitempty"` // not known if flash and profile are left out
 	Version string  `json:"version"`
 	Host    string  `json:"host"`
 	Flashed bool    `json:"flashed"`
@@ -137,35 +136,40 @@ func (s *setup) askName(name string) (err error) {
 
 func (s *setup) work() (*setupResult, error) {
 	result := &setupResult{Port: s.port}
-	if !s.skips(stepFlash) {
+	started := false // by the loader, just now
+	switch {
+	case !s.skips(stepFlash):
 		installed, err := install(s.app, s.port, s.release, s.erase)
 		if err != nil {
 			return nil, err
 		}
-		result.ID, result.Flashed, result.Erased = installed.ID, true, s.erase
+		result.ID, result.Flashed, result.Erased, started = installed.ID, true, s.erase, true
+	case !s.skips(stepProfile):
+		// The token may only go to the device with this id, and the firmware does not tell it on the port.
+		s.app.Out.Note("Reading the id of the board")
+		id, err := flash.ReadID(s.app.Ctx, s.app.env.USB.Flash, s.port, s.app.flashLog())
+		if err != nil {
+			return nil, err
+		}
+		result.ID, started = id, true
 	}
-	conn, err := s.app.env.USB.Open(s.port)
+	conn, err := serial.OpenAgain(s.app.Ctx, s.port, s.app.env.USB.Open)
 	if err != nil {
 		return nil, s.goOn(err, stepFlash)
 	}
 	defer func() { _ = conn.Close() }()
 
-	// The token before Wi-Fi, because a restart would take the device out of the network again.
+	// The token before Wi-Fi, because a restart would take the device out of the network again. No reset here:
+	// the firmware is starting already, and new firmware makes its file system then. It shows the token again
+	// after 10 s, so it does not matter if the first time was missed.
 	var token api.Token
 	if !s.skips(stepProfile) {
 		s.app.Out.Note("Reading the token, which takes a few seconds")
-		// New firmware is starting already, and makes its file system. That must not be interrupted. It shows
-		// the token again after 10 s, so it does not matter if the first time was missed.
-		if !result.Flashed {
-			if err := conn.Reset(s.app.Ctx); err != nil {
-				return nil, s.goOn(err, stepFlash)
-			}
-		}
-		if token, err = conn.Token(s.app.Ctx, tokenTime); err != nil {
+		if token, err = conn.Token(s.app.Ctx, firstStartTime); err != nil {
 			return nil, s.goOn(err, stepFlash)
 		}
 	}
-	device, err := identify(s.app, conn)
+	device, err := identify(s.app, conn, started)
 	if err != nil {
 		return nil, s.goOn(err, stepFlash)
 	}
@@ -174,7 +178,7 @@ func (s *setup) work() (*setupResult, error) {
 		return nil, s.goOn(err, stepFlash)
 	}
 	if !s.skips(stepProfile) {
-		if result.ID, err = s.store(result, token); err != nil {
+		if err := s.store(result, token); err != nil {
 			return nil, s.goOn(err, stepFlash, stepWifi)
 		}
 		result.Profile = &s.name
@@ -192,26 +196,32 @@ func (s *setup) network(conn *serial.Conn) (string, error) {
 		return "", err
 	}
 	if address == "" {
-		return "", &output.Error{
-			Exit: output.ExitError, Code: "no_network",
-			Message: "the device is not in a Wi-Fi network, so the step wifi cannot be left out",
-		}
+		return "", s.noNetwork()
 	}
 	return hostOf(address)
 }
 
+// noNetwork is the error if wifi was left out and is needed. The command to go on must not leave it out again.
+func (s *setup) noNetwork() error {
+	s.skip = slices.DeleteFunc(slices.Clone(s.skip), func(step string) bool { return step == stepWifi })
+	return &output.Error{
+		Exit: output.ExitError, Code: "no_network",
+		Message: "the device is not in a Wi-Fi network, so the step wifi cannot be left out",
+	}
+}
+
 // store checks over the network that the device and its token are the right ones, and saves the profile.
-func (s *setup) store(result *setupResult, token api.Token) (id string, err error) {
+func (s *setup) store(result *setupResult, token api.Token) error {
 	info, err := s.reach(result.Host)
 	if err != nil {
-		return "", err
+		return err
 	}
-	if result.ID != "" && info.ID != result.ID {
-		return "", &api.WrongDeviceError{Host: result.Host, Want: result.ID, Got: info.ID}
+	if info.ID != result.ID {
+		return &api.WrongDeviceError{Host: result.Host, Want: result.ID, Got: info.ID}
 	}
 	p := profile.Profile{Name: s.name, Host: result.Host, ID: info.ID, Token: token}
 	if err := s.app.connect(profile.Target{Host: p.Host, Token: p.Token, ID: p.ID}).CheckToken(s.app.Ctx); err != nil {
-		return "", err
+		return err
 	}
 	_, err = s.app.ChangeProfiles(func(now *profile.File) error {
 		if err := sameProfile(now, s.name, s.old); err != nil {
@@ -220,7 +230,7 @@ func (s *setup) store(result *setupResult, token api.Token) (id string, err erro
 		now.Put(p)
 		return nil
 	})
-	return p.ID, err
+	return err
 }
 
 // reach reads /info. The first requests to a device that has just joined can fail.
@@ -254,10 +264,14 @@ func (s *setup) goOn(err error, done ...string) error {
 			skip = append(skip, step)
 		}
 	}
+	happened := ""
+	if !s.skips(stepFlash) {
+		happened = " The firmware is installed."
+	}
 	command := "lumicore usb setup --port " + s.port + " --skip " + strings.Join(skip, ",")
 	if s.name != "" {
 		command += " --name " + s.name
 	}
-	e.Hint = strings.TrimSpace(e.Hint + " Go on with: " + command)
+	e.Hint = strings.TrimSpace(e.Hint + happened + " Go on with: " + command)
 	return &e
 }

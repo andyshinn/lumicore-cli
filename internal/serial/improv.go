@@ -44,7 +44,6 @@ const (
 
 const (
 	answerTime = 1500 * time.Millisecond // the device forgets a broken request after 1 s
-	bootTime   = 12 * time.Second        // the first start after an erase makes a file system
 	scanTime   = 20 * time.Second
 	joinTime   = 60 * time.Second // the device gives up after 45 s
 )
@@ -122,25 +121,20 @@ type Network struct {
 	Secured bool   `json:"secured"`
 }
 
-// Identify asks what runs on the board. It waits for a start. If nothing answers, it resets the board once.
-func (c *Conn) Identify(ctx context.Context) (Device, error) {
-	for try := range 2 {
-		if try > 0 {
-			if err := c.Reset(ctx); err != nil {
-				return Device{}, err
-			}
+// Identify asks what runs on the board, until it answers or wait is over. It does not reset the board.
+func (c *Conn) Identify(ctx context.Context, wait time.Duration) (Device, error) {
+	for end := time.Now().Add(wait); ; {
+		texts, _, err := c.ask(ctx, CommandInfo, min(answerTime, wait))
+		if err != nil {
+			return Device{}, err
 		}
-		for end := time.Now().Add(bootTime); time.Now().Before(end); {
-			texts, _, err := c.ask(ctx, CommandInfo, answerTime)
-			if err != nil {
-				return Device{}, err
-			}
-			if len(texts) >= 4 {
-				return Device{texts[0], texts[1], texts[2], texts[3]}, nil
-			}
+		if len(texts) >= 4 {
+			return Device{texts[0], texts[1], texts[2], texts[3]}, nil
+		}
+		if !time.Now().Before(end) {
+			return Device{}, c.silent()
 		}
 	}
-	return Device{}, c.silent()
 }
 
 func (c *Conn) silent() error {
@@ -266,16 +260,21 @@ func (c *Conn) scanned(ctx context.Context) (found []Network, done bool, err err
 	return found, true, nil
 }
 
+// CheckNetwork refuses a name or password that does not fit into a request. It needs no device.
+func CheckNetwork(ssid, password string) error {
+	if len(ssid) > 32 || len(password) > 64 {
+		return &Error{Code: "too_long", Message: "the name of a network has at most 32 bytes, and its password at most 64"}
+	}
+	return nil
+}
+
 // Join connects the device to a network and returns the URL at which it is then. The error is ErrNotJoined if the
 // device tried and failed. No error contains the password.
 func (c *Conn) Join(ctx context.Context, ssid, password string) (string, error) {
-	request, ok := Request(CommandJoin, ssid, password)
-	if !ok || len(ssid) > 32 || len(password) > 64 {
-		return "", &Error{
-			Port: c.port, Code: "too_long",
-			Message: "the name of a network has at most 32 bytes, and its password at most 64",
-		}
+	if err := CheckNetwork(ssid, password); err != nil {
+		return "", err
 	}
+	request, _ := Request(CommandJoin, ssid, password)
 	if err := c.write(request.Bytes()); err != nil {
 		return "", err
 	}
