@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/andyshinn/lumicore-cli/internal/api"
@@ -32,6 +33,10 @@ func explain(err error) *output.Error {
 			Exit: output.ExitRefused, Code: refused.Code, Message: refused.Message,
 			Key: refused.Key, Line: refused.Line,
 		}
+		if refused.Code == "not_found" && refused.Message == noResource {
+			e.Message = "the firmware of the device does not have this function"
+			e.Hint = "See its version with: lumicore device info"
+		}
 		switch refused.Status {
 		case http.StatusUnauthorized:
 			e.Exit, e.Hint = output.ExitToken, tokenHint
@@ -57,3 +62,21 @@ func explain(err error) *output.Error {
 	}
 	return &output.Error{Exit: output.ExitError, Code: "error", Message: err.Error()}
 }
+
+// notFound puts the name into the error for something that the device does not have, with what to do about
+// it. Other errors stay as they are.
+func notFound(err error, hint, format string, args ...any) error {
+	var refused *api.Error
+	if !isNotFound(err) || !errors.As(err, &refused) {
+		return err
+	}
+	return &output.Error{Exit: output.ExitRefused, Code: refused.Code, Message: fmt.Sprintf(format, args...), Hint: hint}
+}
+
+func isNotFound(err error) bool {
+	var refused *api.Error
+	return errors.As(err, &refused) && refused.Code == "not_found" && refused.Message != noResource
+}
+
+// noResource is the message of the device for a URL that its firmware does not know.
+const noResource = "no such resource"
