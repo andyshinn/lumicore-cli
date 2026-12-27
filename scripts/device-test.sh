@@ -201,6 +201,12 @@ else
     echo "skip  a relay that follows the light: there is none"
 fi
 
+# --- discovery (C5)
+
+check 0 ".devices | map(select(.id == \"$id\" and .api == \"/api/v1\")) | length == 1" device discover
+name=$(jq -r ".devices[] | select(.id == \"$id\") | .host" "$tmp/out")
+check 0 ".id == \"$id\"" device info --host "${name:-not-found.local}"
+
 # --- profiles (C0)
 
 check 0 ".id == \"$id\" and (.has_token | not)" profile add test --host "$host"
