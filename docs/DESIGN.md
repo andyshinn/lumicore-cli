@@ -489,14 +489,17 @@ A tag `v<version>` runs GoReleaser. CLI versions are independent of firmware ver
   The checksums come from the same place as the files: they find a broken download, not somebody who can change the release.
 - The container is for network commands. mDNS and USB do not work in it without extra options. Its base has the certificates for downloads and a user without rights.
 - **Licenses.** `scripts/licenses` collects those of everything that is linked, for all platforms together, and of Go itself. It fails, also in CI, for a module without a
-  license or with a text that nobody has read. `reviewed.txt` has a fingerprint of each text that somebody has, without the lines that only name the owner of the copyright.
+  license or with a text that nobody has read. `reviewed.txt` has a fingerprint of each text that somebody has, without the years of the copyright.
   So a new dependency, or one with another text, needs a look at its license. The error has the line to add. What a module contains without saying so is listed there by hand: the stub of
   `espflasher`, which Espressif has under MIT or Apache 2.0.
-- **The workflow** (`release.yml`) refuses a tag that is not `v<version>`, not on `main`, or older than a stable version that is out. It then runs all of CI, which also makes a snapshot and installs it in
+- **The workflow** (`release.yml`) refuses a tag that is not `v<version>`, not on `main`, or older than another stable tag. It then runs all of CI, which also makes a snapshot and installs it in
   containers. Only if all of that passes, and the token can write to the tap, the job that publishes goes on: container image, GitHub release (a draft
-  until all files are there), cask. These three cannot be done at once. If one fails, fix it and release the next version.
-  Versions are published one after the other, and the age is checked again just before. Otherwise `latest`, the cask and the install script could go back to an older version.
-  So there are no fixes for older versions.
+  until all files are there), cask. These three cannot be done at once:
+  - **If it fails before the GitHub release is out**, the run can be started again. It is the same commit, so at most the image is replaced by one with the same program.
+    A draft that is left over must be deleted by hand. If the code has to change, release the next version.
+  - **If the GitHub release is out**, a second run is refused. Release the next version.
+  - Versions are published one after the other, and tags are compared again just before. Otherwise `latest`, the cask and the install script could go back to an older
+    version. Tags count, and not only releases, because a version that failed halfway may have moved some of them. So there are no fixes for older versions.
 - **Token for the tap:** the token of a workflow only works in its own repository. `HOMEBREW_TAP_TOKEN` is a fine-grained personal access token, only for the repository
   `andyshinn/homebrew-lumicore`, with "Contents: read and write" and nothing else. It expires, after a year at most.
 - **Who can release** is decided by the settings of the repository, not by the workflow: a tag brings its own workflow, which could leave out all checks. So the token is a secret of

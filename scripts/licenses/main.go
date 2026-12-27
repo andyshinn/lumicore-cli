@@ -6,7 +6,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"embed"
@@ -77,23 +76,29 @@ func run(out io.Writer) error {
 	return err
 }
 
+// pkg is a linked package.
+type pkg struct{ path, folder, component, module string } // module is the folder of its module
+
 func collect() (map[string]component, error) {
+	packages, err := linked()
+	if err != nil {
+		return nil, err
+	}
+	reviewed, err := parseReviewed(reviewedList)
+	if err != nil {
+		return nil, err
+	}
+	return gather(packages, reviewed)
+}
+
+// linked lists the packages of all platforms, and Go itself.
+func linked() ([]pkg, error) {
 	root, err := goCommand(nil, "env", "GOROOT", "GOVERSION")
 	if err != nil {
 		return nil, err
 	}
 	folder, version, _ := strings.Cut(strings.TrimSpace(root), "\n")
-	files := map[string]map[string]bool{} // paths, of each component
-	add := func(name, from, to string) error {
-		if files[name] == nil {
-			files[name] = map[string]bool{}
-		}
-		return find(from, to, files[name])
-	}
-	if err := add("Go "+strings.TrimPrefix(strings.TrimSpace(version), "go"), folder, folder); err != nil {
-		return nil, err
-	}
-	texts := map[string][]text{} // of each component
+	packages := []pkg{{"", folder, "Go " + strings.TrimPrefix(version, "go"), folder}}
 	for _, platform := range platforms {
 		goos, goarch, _ := strings.Cut(platform, "/")
 		list, err := goCommand([]string{"CGO_ENABLED=0", "GOOS=" + goos, "GOARCH=" + goarch}, "list", "-deps", "-f",
@@ -102,21 +107,38 @@ func collect() (map[string]component, error) {
 		if err != nil {
 			return nil, err
 		}
-		for lines := bufio.NewScanner(strings.NewReader(list)); lines.Scan(); {
-			fields := strings.Split(lines.Text(), "\t")
-			if len(fields) != 4 {
-				continue // an empty line, for a package of ours or of Go
+		for line := range strings.Lines(list) {
+			if line = strings.TrimSpace(line); line == "" {
+				continue // a package of ours or of Go
 			}
-			if err := add(fields[2], fields[1], fields[3]); err != nil {
+			fields := strings.Split(line, "\t")
+			if len(fields) != 4 {
+				return nil, fmt.Errorf("go list: %q has not 4 fields", line)
+			}
+			packages = append(packages, pkg{fields[0], fields[1], fields[2], fields[3]})
+		}
+	}
+	return packages, nil
+}
+
+// gather reads the texts of the packages and checks them.
+func gather(packages []pkg, reviewed map[string]review) (map[string]component, error) {
+	files := map[string]map[string]bool{} // paths, of each component
+	texts := map[string][]text{}          // also of a component without any, for check
+	for _, p := range packages {
+		if files[p.component] == nil {
+			files[p.component] = map[string]bool{}
+			texts[p.component] = nil
+		}
+		if err := find(p.folder, p.module, files[p.component]); err != nil {
+			return nil, err
+		}
+		if e, ok := extras[p.path]; ok {
+			content, err := extraTexts.ReadFile(e.file)
+			if err != nil {
 				return nil, err
 			}
-			if e, ok := extras[fields[0]]; ok {
-				content, err := extraTexts.ReadFile(e.file)
-				if err != nil {
-					return nil, err
-				}
-				texts[e.name] = []text{{"scripts/licenses/" + e.file, string(content)}}
-			}
+			texts[e.name] = []text{{"scripts/licenses/" + e.file, string(content)}}
 		}
 	}
 	for name, paths := range files {
@@ -127,10 +149,6 @@ func collect() (map[string]component, error) {
 			}
 			texts[name] = append(texts[name], text{path, string(content)})
 		}
-	}
-	reviewed, err := parseReviewed(reviewedList)
-	if err != nil {
-		return nil, err
 	}
 	return check(texts, reviewed)
 }
@@ -206,16 +224,20 @@ func parseReviewed(list string) (map[string]review, error) {
 	return found, nil
 }
 
-// notice is a line that only says who has the copyright. A line that says more counts as text.
-var notice = regexp.MustCompile(`(?i)^copyright (\(c\)|©)? *[0-9]{4}[0-9 ,-]*[^.;:]{1,40}\.?( all rights reserved\.?)?$`)
+var (
+	notice = regexp.MustCompile(`(?i)^copyright\b`)
+	years  = regexp.MustCompile(`\b[0-9]{4}(\s*[-–,]\s*[0-9]{4})*\b`)
+)
 
-// fingerprint is that of the text without line breaks and notices, which change with the years.
+// fingerprint is that of the text without line breaks, and without the years in a line that starts with
+// "Copyright". Everything else counts, also in that line.
 func fingerprint(content string) string {
 	var words []string
 	for line := range strings.Lines(content) {
-		if line = strings.TrimSpace(line); !notice.MatchString(line) {
-			words = append(words, strings.Fields(line)...)
+		if line = strings.TrimSpace(line); notice.MatchString(line) {
+			line = years.ReplaceAllString(line, "YEARS")
 		}
+		words = append(words, strings.Fields(line)...)
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(words, " "))))[:32]
 }

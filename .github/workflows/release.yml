@@ -20,13 +20,14 @@ jobs:
         with:
           go-version-file: go.mod
       - &check
-        name: The version is newer than what is out
-        shell: bash  # with pipefail
+        name: There is no newer version, and this one is not out
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name' |
-            go run ./scripts/release-check "$GITHUB_REF_NAME"
+          known=$RUNNER_TEMP/known
+          gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/" --jq '.[].ref | "tag " + ltrimstr("refs/tags/")' >"$known"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | "release " + .tag_name' >>"$known"
+          go run ./scripts/release-check "$GITHUB_REF_NAME" <"$known"
       - run: |
           if ! git merge-base --is-ancestor HEAD origin/main; then
             echo "::error::$GITHUB_REF_NAME is not on main"
@@ -61,7 +62,7 @@ jobs:
         with:
           version: v2.20.7  # also in mise.toml and ci.yml
           install-only: true
-      - *check  # again, because another version may have come out during CI
+      - *check  # again, because there may be a newer tag since CI started
       # The cask is the last step of GoReleaser, too late to find out that it cannot be written.
       - name: The token can write to the tap
         env:
