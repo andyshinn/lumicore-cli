@@ -10,7 +10,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -36,7 +35,7 @@ const (
 
 const (
 	maxManifest = 1 << 20
-	maxFile     = 64 << 20 // the largest flash of the chips is 32 MB
+	maxFile     = 32 << 20 // the largest flash of the chips
 )
 
 // Error is an error of a release that has a stable code for programs.
@@ -100,9 +99,18 @@ var (
 	hashValue = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
+// Names that Windows keeps for devices, also with an extension.
+var reservedName = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)`)
+
+// The rules are those of all systems, on each of them: a release must work everywhere.
+func goodName(name string) bool {
+	return fileName.MatchString(name) && !strings.HasSuffix(name, ".") && !reservedName.MatchString(name) &&
+		!strings.EqualFold(name, ManifestName)
+}
+
 func (f File) check() error {
 	switch {
-	case !fileName.MatchString(f.Name) || f.Name == ManifestName:
+	case !goodName(f.Name):
 		return badRelease("%q is not a name of a file", f.Name)
 	case f.Size <= 0 || f.Size > maxFile:
 		return badRelease("%s has the size %d", f.Name, f.Size)
@@ -139,10 +147,11 @@ func parseManifest(data []byte) (Manifest, error) {
 	}
 	names := map[string]bool{}
 	add := func(f File) error {
-		if names[f.Name] {
+		key := strings.ToLower(f.Name) // many file systems do not see a difference
+		if names[key] {
 			return badRelease("%s is there twice", f.Name)
 		}
-		names[f.Name] = true
+		names[key] = true
 		return f.check()
 	}
 	for _, chip := range m.Chips {
@@ -207,9 +216,10 @@ func checkSum(file File, data []byte) error {
 	return nil
 }
 
-// Folder opens a folder with the files of a release, as scripts/release.py of the firmware makes them.
+// Folder opens a folder with the files of a release, as scripts/release.py of the firmware makes them. It
+// reads nothing outside of it, also not through a link.
 func Folder(folder string) (*Release, error) {
-	data, err := readFile(filepath.Join(folder, ManifestName), maxManifest)
+	data, err := readFile(folder, ManifestName, maxManifest)
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +234,7 @@ func Folder(folder string) (*Release, error) {
 		if err := file.check(); err != nil {
 			return nil, err
 		}
-		data, err := readFile(filepath.Join(folder, file.Name), file.Size)
+		data, err := readFile(folder, file.Name, file.Size)
 		if err != nil {
 			return nil, err
 		}
@@ -232,19 +242,41 @@ func Folder(folder string) (*Release, error) {
 	}}, nil
 }
 
-// readFile reads one byte more than limit at most, so that a file that is too long is noticed.
-func readFile(path string, limit int64) ([]byte, error) {
-	file, err := os.Open(path)
+// readFile reads a regular file in a folder. One that is longer than limit is an error, and is not read. A
+// link may only lead to a file in the folder.
+func readFile(folder, name string, limit int64) ([]byte, error) {
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	check := func(info os.FileInfo, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case !info.Mode().IsRegular():
+			return badFile("%s is not a regular file", filepath.Join(folder, name))
+		case info.Size() > limit && name != ManifestName:
+			return &Error{Code: "bad_checksum", Message: name + " is damaged: it is longer than " + ManifestName + " says"}
+		case info.Size() > limit:
+			return badFile("%s is too long", filepath.Join(folder, name))
+		}
+		return nil
+	}
+	if err := check(root.Stat(name)); err != nil { // before opening it: with a pipe, that would wait
+		return nil, err
+	}
+	file, err := root.Open(name)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
+	if err := check(file.Stat()); err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New(path + " is not a file")
-	}
-	return io.ReadAll(io.LimitReader(file, limit+1))
+	return io.ReadAll(io.LimitReader(file, limit+1)) // it can still grow
+}
+
+func badFile(format string, args ...any) error {
+	return &Error{Code: "bad_release", Message: fmt.Sprintf(format, args...)}
 }

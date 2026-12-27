@@ -90,12 +90,13 @@ func (s *Source) Version(ctx context.Context, version string) (*Release, error) 
 		return nil, err
 	}
 	data, err := s.get(ctx, s.fileURL(version, ManifestName), maxManifest, nil)
+	fresh := err == nil
 	var failed *Error
 	switch {
 	case isMissing(err):
 		return nil, &Error{Code: "no_release", Message: "there is no release " + version + " of the firmware"}
 	case errors.As(err, &failed) && failed.Offline && s.Cache != "":
-		kept, missing := readFile(s.path(version, ManifestName), maxManifest)
+		kept, missing := readFile(s.folder(version), ManifestName, maxManifest)
 		if missing != nil {
 			return nil, err
 		}
@@ -103,8 +104,6 @@ func (s *Source) Version(ctx context.Context, version string) (*Release, error) 
 		data = kept
 	case err != nil:
 		return nil, err
-	default:
-		s.store(version, ManifestName, data)
 	}
 	manifest, err := parseManifest(data)
 	if err == nil && manifest.Version != version {
@@ -112,6 +111,9 @@ func (s *Source) Version(ctx context.Context, version string) (*Release, error) 
 	}
 	if err != nil {
 		return nil, err
+	}
+	if fresh { // only now: a bad one must not replace a good one
+		s.store(version, ManifestName, data)
 	}
 	return s.open(manifest), nil
 }
@@ -147,7 +149,7 @@ func (s *Source) open(manifest Manifest) *Release {
 			return nil, err
 		}
 		if s.Cache != "" {
-			data, err := readFile(s.path(manifest.Version, file.Name), file.Size)
+			data, err := readFile(s.folder(manifest.Version), file.Name, file.Size)
 			if err == nil && checkSum(file, data) == nil {
 				s.log("%s is in the cache", file.Name)
 				return data, nil
@@ -172,14 +174,14 @@ func (s *Source) fileURL(version, name string) string {
 	return s.URL + "/download/v" + version + "/" + name
 }
 
-func (s *Source) path(version, name string) string { return filepath.Join(s.Cache, version, name) }
+func (s *Source) folder(version string) string { return filepath.Join(s.Cache, version) }
 
 // store keeps a file in the cache, in one step. The cache is only a help, so an error is not one of the command.
 func (s *Source) store(version, name string, data []byte) {
 	if s.Cache == "" {
 		return
 	}
-	if err := writeFile(s.path(version, name), data); err != nil {
+	if err := writeFile(filepath.Join(s.folder(version), name), data); err != nil {
 		s.log("not kept in the cache: %v", err)
 	}
 }

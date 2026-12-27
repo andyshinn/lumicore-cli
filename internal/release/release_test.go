@@ -90,6 +90,12 @@ func TestBadManifests(t *testing.T) {
 		"huge":         {`"size":2,`, `"size":99999999999,`},
 		"no chips":     {`"chips":`, `"chip":`},
 		"not JSON":     {`{`, `<`},
+		"manifest":     {`"name":"lua-api.json"`, `"name":"Manifest.JSON"`},
+		"other case":   {`"name":"lua-api.json"`, `"name":"LUMICORE-esp32-app.bin"`},
+		"device":       {`"name":"lua-api.json"`, `"name":"nul"`},
+		"device name":  {`"name":"lua-api.json"`, `"name":"Com1.tar.gz"`},
+		"dot":          {`"name":"lua-api.json"`, `"name":"lua-api."`},
+		"too large":    {`"size":2,`, `"size":33554433,`},
 	} {
 		text := strings.Replace(good, change[0], change[1], 1)
 		if text == good {
@@ -178,6 +184,94 @@ func TestVersion(t *testing.T) {
 		if _, err := source.Version(t.Context(), bad); err == nil {
 			t.Errorf("%q was taken", bad)
 		}
+	}
+}
+
+// A server that sends nonsense for a while must not cost the copy in the cache.
+func TestCacheKeepsAGoodManifest(t *testing.T) {
+	server := releasetest.Serve(t)
+	server.Publish("0.2.0", releasetest.New("0.2.0", build))
+	source := server.Source(t.TempDir())
+	if _, err := source.Version(t.Context(), "0.2.0"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []releasetest.Release{{release.ManifestName: []byte("<html>")}, releasetest.New("0.3.0", build)} {
+		server.Publish("0.2.0", bad)
+		_, err := source.Version(t.Context(), "0.2.0")
+		wantCode(t, err, "bad_release")
+	}
+	server.Close()
+	if r, err := source.Version(t.Context(), "0.2.0"); err != nil || r.Version != "0.2.0" {
+		t.Errorf("from the cache: %v, %v", r, err)
+	}
+}
+
+func TestFolderIsConfined(t *testing.T) {
+	files := releasetest.New("0.2.0", build)
+	folder := files.Folder(t)
+	r, err := release.Folder(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := app(t, r, "esp32")
+	path := filepath.Join(folder, file.Name)
+	outside := filepath.Join(t.TempDir(), "app.bin")
+	if err := os.WriteFile(outside, files[file.Name], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := func(target string) func(string) error {
+		return func(path string) error { return os.Symlink(target, path) }
+	}
+	makes := map[string]func(string) error{
+		"a folder":         func(path string) error { return os.Mkdir(path, 0o700) },
+		"the right file":   link(outside),
+		"with a long file": func(path string) error { return os.WriteFile(path, nil, 0o600) },
+	}
+	if runtime.GOOS != "windows" {
+		makes["zeros"] = link("/dev/zero")
+	}
+	for name, put := range makes {
+		for _, path := range []string{path, filepath.Join(folder, release.ManifestName)} {
+			t.Run(name+" "+filepath.Base(path), func(t *testing.T) {
+				before, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = os.Remove(path)
+				if err := put(path); err != nil {
+					t.Skip(err) // links need a right on Windows
+				}
+				defer func() {
+					_ = os.Remove(path)
+					if err := os.WriteFile(path, before, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}()
+				if name == "with a long file" { // sparse, so it needs no room
+					if err := os.Truncate(path, 1<<40); err != nil {
+						t.Skip(err)
+					}
+				}
+				if filepath.Base(path) == release.ManifestName {
+					_, err = release.Folder(folder)
+				} else {
+					_, err = r.Read(t.Context(), file, nil)
+				}
+				if err == nil {
+					t.Error("it was read")
+				}
+			})
+		}
+	}
+	// A link within the folder is fine.
+	if err := os.Rename(path, path+".real"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file.Name+".real", path); err != nil {
+		t.Skip(err)
+	}
+	if _, err := r.Read(t.Context(), file, nil); err != nil {
+		t.Error(err)
 	}
 }
 
