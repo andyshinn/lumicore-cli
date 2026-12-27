@@ -214,7 +214,8 @@ One package, `internal/api`, is the only code that speaks HTTP to a device.
 - A `script_error` is printed as `fire2.lua:12: message`, with the path as it was given and without `error:` before it, so that
   editors can jump to it. With `--json` the message is the same, and `line` is a field.
 - `effect pull` writes the script to stdout byte for byte, or escaped if that is a terminal. With `-o` it asks before it replaces a
-  different file, and replaces it only when the new one is complete. `--json` has `slug`, `hash` and `source`, or `file` with `-o`.
+  different file, and replaces it only when the new one is complete. What is not a regular
+  file, such as a pipe or a device, is refused, except the null device. `--json` has `slug`, `hash` and `source`, or `file` with `-o`.
 
 ### 6.2 Dev
 

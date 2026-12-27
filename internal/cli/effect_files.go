@@ -1,13 +1,11 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -83,7 +81,7 @@ func (c *EffectPullCmd) Run(app *App) error {
 		return err
 	}
 	if c.File != "" && c.File != "-" {
-		if err := c.save(app, source); err != nil {
+		if err := saveFile(app, c.File, source); err != nil {
 			return err
 		}
 		return app.Out.Result(pulled{Slug: c.Slug, Hash: hashOf(source), File: c.File}, func(t *output.Text) {
@@ -105,68 +103,6 @@ type pulled struct {
 	Hash   string  `json:"hash"`
 	File   string  `json:"file,omitempty"`
 	Source *string `json:"source,omitempty"`
-}
-
-// save writes the file, and asks if there is a different one.
-func (c *EffectPullCmd) save(app *App, source []byte) error {
-	file, err := os.OpenFile(c.File, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
-	if errors.Is(err, fs.ErrExist) {
-		if info, err := os.Stat(c.File); err == nil && !info.Mode().IsRegular() && !info.IsDir() {
-			return os.WriteFile(c.File, source, 0) // such as /dev/null: nothing is lost
-		}
-		old, err := os.ReadFile(c.File)
-		if err != nil {
-			return err
-		}
-		if bytes.Equal(old, source) {
-			return nil
-		}
-		if err := app.Confirm("Replace the file %s?", c.File); err != nil {
-			return err
-		}
-		return replaceFile(c.File, func(w io.Writer) error {
-			_, err := w.Write(source)
-			return err
-		})
-	}
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(source)
-	if err = errors.Join(err, file.Close()); err != nil {
-		_ = os.Remove(c.File) // ours, and only a part
-	}
-	return err
-}
-
-// replaceFile replaces a file only when the new one is complete. It keeps the permissions, and a link.
-func replaceFile(path string, write func(io.Writer) error) error {
-	path, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return err
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	err = write(file)
-	if err == nil {
-		err = file.Sync()
-	}
-	if err = errors.Join(err, file.Close()); err == nil {
-		err = os.Chmod(file.Name(), info.Mode().Perm())
-	}
-	if err == nil {
-		err = os.Rename(file.Name(), path)
-	}
-	if err != nil {
-		_ = os.Remove(file.Name())
-	}
-	return err
 }
 
 // EffectDeleteCmd is "effect delete".

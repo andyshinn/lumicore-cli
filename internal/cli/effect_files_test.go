@@ -1,12 +1,9 @@
 package cli
 
 import (
-	"errors"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -27,13 +24,6 @@ func withToken(t *testing.T, d *apitest.Device) *session {
 	s.env["LUMICORE_TOKEN"] = apitest.Token
 	t.Chdir(t.TempDir())
 	return s
-}
-
-func writeFile(t *testing.T, path, text string) {
-	t.Helper()
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func count(d *apitest.Device, method, path string) int {
@@ -163,28 +153,4 @@ func TestEffectFilesGolden(t *testing.T) {
 	back()
 	s.golden(d, "effect_pull", "effect", "pull", "fire2")
 	s.golden(d, "effect_pull_missing", "effect", "pull", "nope")
-}
-
-func TestReplaceFileKeepsTheOldOneOnFailure(t *testing.T) {
-	folder := t.TempDir()
-	path := filepath.Join(folder, "x.lua")
-	writeFile(t, path, "old")
-	full := errors.New("disk full")
-	err := replaceFile(path, func(w io.Writer) error {
-		_, _ = io.WriteString(w, "ne")
-		return full
-	})
-	if got, _ := os.ReadFile(path); !errors.Is(err, full) || string(got) != "old" {
-		t.Errorf("got %v, and the file has %q", err, got)
-	}
-	if files, _ := os.ReadDir(folder); len(files) != 1 {
-		t.Errorf("something is left: %v", files)
-	}
-	if err := replaceFile(path, func(w io.Writer) error { _, err := io.WriteString(w, "new"); return err }); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(path)
-	if got, _ := os.ReadFile(path); err != nil || string(got) != "new" || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
-		t.Errorf("the file has %q and %v", got, info.Mode())
-	}
 }
