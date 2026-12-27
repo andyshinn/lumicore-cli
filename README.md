@@ -5,15 +5,9 @@ runs effect scripts on them while you write them. It is one program without depe
 
 ## Install
 
-**There is no release yet**, neither of this program nor of the firmware. Until then, only this works, with
-[mise](https://mise.jdx.dev):
-
-```bash
-git clone https://github.com/andyshinn/lumicore-cli && cd lumicore-cli
-mise trust && mise install && mise run build   # makes ./lumicore
-```
-
-`lumicore usb setup` and `lumicore device update` then need firmware that you built: see `--dir` and `--file` in their help.
+**There is no release yet**, neither of this program nor of the firmware. Until then, install the newest code with Homebrew and
+`--HEAD`, or build it yourself. The other ways below are for the first release. `lumicore usb setup` and `lumicore device update`
+then need firmware that you built: see `--dir` and `--file` in their help.
 
 **macOS or Linux**, with Homebrew:
 
@@ -24,7 +18,12 @@ brew install --HEAD andyshinn/lumicore/lumicore   # or the newest code, which it
 
 `brew upgrade --fetch-HEAD lumicore` updates the second one.
 
-Before the first release only `--HEAD` works, and nothing below in this section.
+**Build it yourself**, with [mise](https://mise.jdx.dev):
+
+```bash
+git clone https://github.com/andyshinn/lumicore-cli && cd lumicore-cli
+mise trust && mise install && mise run build   # makes ./lumicore
+```
 
 **macOS or Linux**, with a script. It checks the SHA-256 of the download and installs to `~/.local/bin`, without `sudo`:
 
