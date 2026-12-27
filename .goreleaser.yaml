@@ -1,0 +1,157 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# What a release has: §9 of docs/DESIGN.md. Try it without publishing anything: mise run snapshot
+version: 2
+project_name: lumicore
+
+before:
+  hooks:
+    - scripts/release-files.sh build
+
+builds:
+  - &build
+    id: macos
+    main: ./cmd/lumicore
+    binary: lumicore
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X main.version={{ .Version }} -X main.commit={{ .FullCommit }} -X main.date={{ .CommitDate }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos: [darwin]
+    goarch: [amd64, arm64]
+  - <<: *build
+    id: linux
+    goos: [linux]
+    goarch: [amd64, arm64, arm]
+    goarm: ["7"]
+  - <<: *build
+    id: windows
+    goos: [windows]
+    goarch: [amd64]
+
+# The install script depends on these names, and on checksums.txt.
+archives:
+  - &archive
+    id: macos
+    ids: [macos]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ if eq .Os \"darwin\" }}macos{{ else }}{{ .Os }}{{ end }}_{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
+    formats: [tar.gz]
+    files:
+      - LICENSE
+      - README.md
+      - src: build/THIRD_PARTY_LICENSES.txt
+        strip_parent: true
+      - src: build/completions/*
+        dst: completions
+        strip_parent: true
+  - <<: *archive
+    id: linux
+    ids: [linux]
+  - <<: *archive
+    id: windows
+    ids: [windows]
+    formats: [zip]
+
+nfpms:
+  - package_name: lumicore
+    ids: [linux]
+    formats: [deb, rpm]
+    # Not the usual names of the systems: GitHub changes the ~ in those of a pre-release.
+    file_name_template: "{{ .ProjectName }}_{{ .Version }}_linux_{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
+    maintainer: Andy Shinn <andyshinn@users.noreply.github.com>
+    homepage: https://github.com/andyshinn/lumicore-cli
+    description: |-
+      Control and set up Lumicore LED controllers
+      lumicore flashes and sets up a Lumicore LED controller, controls it over the
+      network, and helps to develop effects for it.
+    license: MIT
+    section: utils
+    mtime: "{{ .CommitDate }}"
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/lumicore/copyright
+        packager: deb
+      - src: LICENSE
+        dst: /usr/share/licenses/lumicore/LICENSE
+        packager: rpm
+      - src: build/THIRD_PARTY_LICENSES.txt
+        dst: /usr/share/doc/lumicore/THIRD_PARTY_LICENSES.txt
+        packager: deb
+      - src: build/THIRD_PARTY_LICENSES.txt
+        dst: /usr/share/licenses/lumicore/THIRD_PARTY_LICENSES.txt
+        packager: rpm
+      - src: build/completions/lumicore.bash
+        dst: /usr/share/bash-completion/completions/lumicore
+      - src: build/completions/_lumicore
+        dst: /usr/share/zsh/vendor-completions/_lumicore
+        packager: deb
+      - src: build/completions/_lumicore
+        dst: /usr/share/zsh/site-functions/_lumicore
+        packager: rpm
+      - src: build/completions/lumicore.fish
+        dst: /usr/share/fish/vendor_completions.d/lumicore.fish
+
+dockers_v2:
+  - ids: [linux]
+    images: [ghcr.io/andyshinn/lumicore-cli]
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    platforms: [linux/amd64, linux/arm64]
+    extra_files:
+      - LICENSE
+      - build/THIRD_PARTY_LICENSES.txt
+    labels: &about
+      org.opencontainers.image.title: lumicore
+      org.opencontainers.image.description: Control and set up Lumicore LED controllers
+      org.opencontainers.image.source: https://github.com/andyshinn/lumicore-cli
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.licenses: MIT
+    annotations: *about
+
+checksum:
+  name_template: checksums.txt
+  extra_files:
+    - glob: install.sh
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot"
+
+changelog:
+  use: github-native
+
+release:
+  github: {owner: andyshinn, name: lumicore-cli}
+  prerelease: auto
+  extra_files:
+    - glob: install.sh
+
+homebrew_casks:
+  - name: lumicore
+    ids: [macos]
+    repository:
+      owner: andyshinn
+      name: homebrew-lumicore
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    commit_author:
+      name: lumicore-cli release
+      email: andyshinn@users.noreply.github.com
+    commit_msg_template: "lumicore {{ .Version }}"
+    skip_upload: auto # not for pre-releases
+    homepage: https://github.com/andyshinn/lumicore-cli
+    description: Control and set up Lumicore LED controllers
+    completions:
+      bash: completions/lumicore.bash
+      zsh: completions/_lumicore
+      fish: completions/lumicore.fish
+    # The binary is not signed, so macOS would refuse to run it.
+    hooks:
+      post:
+        install_steps: |
+          run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/lumicore"]
+    zap:
+      trash:
+        - ~/.cache/lumicore
+        - ~/.config/lumicore

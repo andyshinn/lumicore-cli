@@ -41,7 +41,7 @@ func (*RelayListCmd) Run(app *App) error {
 // RelaySetCmd is "relay set".
 type RelaySetCmd struct {
 	Relay int   `arg:"" name:"n" help:"Number of the relay, from 0."`
-	Power OnOff `arg:"" name:"on|off" help:"on or off."`
+	Power OnOff `arg:"" name:"on|off" help:"on or off." values:"on,off"`
 }
 
 // Run switches the relay.

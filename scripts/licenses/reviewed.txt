@@ -1,0 +1,21 @@
+# The texts of licenses that somebody has read, and that let us link the code and pass it on with its text:
+# fingerprint, kind, component, file. "go run ./scripts/licenses" prints the line for a new or changed text.
+db391d00ef9c3b856c85247bd83cac80 BSD-3-Clause Go LICENSE
+f1a3af7e25702266bf76f8cbc0bdeeab patent-grant Go PATENTS
+8ec2be75c0a783f269b4403400037e07 MIT esp-flasher-stub LICENSE.esp-flasher-stub
+4fd1fcc151efe7d28d10db661cb51c71 MIT github.com/BurntSushi/toml COPYING
+827ab66d63dd76d87eb7e4eec0775220 MIT github.com/alecthomas/kong COPYING
+efd443eb1f10db1e43d422f71bbfe402 notice github.com/miekg/dns COPYRIGHT
+6bf60e20c4599b42664583506d2acf44 BSD-3-Clause github.com/miekg/dns LICENSE
+c1318e98f8d934be7df646726bf3e1b8 BSD-3-Clause go.bug.st/serial LICENSE
+db391d00ef9c3b856c85247bd83cac80 BSD-3-Clause golang.org/x/mod LICENSE
+f1a3af7e25702266bf76f8cbc0bdeeab patent-grant golang.org/x/mod PATENTS
+db391d00ef9c3b856c85247bd83cac80 BSD-3-Clause golang.org/x/net LICENSE
+f1a3af7e25702266bf76f8cbc0bdeeab patent-grant golang.org/x/net PATENTS
+db391d00ef9c3b856c85247bd83cac80 BSD-3-Clause golang.org/x/sys LICENSE
+f1a3af7e25702266bf76f8cbc0bdeeab patent-grant golang.org/x/sys PATENTS
+db391d00ef9c3b856c85247bd83cac80 BSD-3-Clause golang.org/x/term LICENSE
+f1a3af7e25702266bf76f8cbc0bdeeab patent-grant golang.org/x/term PATENTS
+db391d00ef9c3b856c85247bd83cac80 BSD-3-Clause golang.org/x/text LICENSE
+f1a3af7e25702266bf76f8cbc0bdeeab patent-grant golang.org/x/text PATENTS
+7bf5e1109499ed71e05f2e25ec9608b7 BSD-3-Clause tinygo.org/x/espflasher LICENSE

@@ -67,6 +67,9 @@ func run(ctx context.Context, args []string, env Env, out *output.Output) error 
 	if err != nil {
 		return err
 	}
+	if len(args) > 1 && args[0] == completeCommand {
+		return out.Shell(strings.Join(complete(parser.Model.Node, args[1:]), ""))
+	}
 	command, err := parser.Parse(args)
 	if helped {
 		return nil
