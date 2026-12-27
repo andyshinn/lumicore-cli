@@ -91,14 +91,9 @@ func (o *Output) File(value any, content []byte) error {
 	return o.write([]byte(strings.Join(lines, "\n")))
 }
 
-// Lines writes lines for a program, such as a shell that completes a command.
-func (o *Output) Lines(lines []string) error {
-	var text strings.Builder
-	for _, line := range lines {
-		text.WriteString(line + "\n")
-	}
-	return o.write([]byte(text.String()))
-}
+// Shell writes what a shell reads: a script, or the answers to one. It is the same with --json, because the
+// user can have set LUMICORE_JSON for everything.
+func (o *Output) Shell(text string) error { return o.write([]byte(text)) }
 
 // encode returns one line with its end. Raw JSON keeps its numbers and the order of its fields.
 func encode(value any) ([]byte, error) {

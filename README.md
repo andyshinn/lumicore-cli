@@ -123,7 +123,7 @@ With `--json`, stdout has one JSON document, and errors are JSON on stderr: `{"e
 | 5 | The device refused the request |
 | 6 | Somebody else changed the config |
 | 7 | The update did not work, or the device went back to the old firmware |
-| 130 | Stopped with Ctrl-C |
+| 130 | Stopped with Ctrl-C. Not `effect dev`: Ctrl-C is its normal end, so that is 0 |
 
 ## More
 

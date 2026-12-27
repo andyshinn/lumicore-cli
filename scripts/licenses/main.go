@@ -1,5 +1,6 @@
 // Command licenses writes the licenses of everything that is linked into a release, for its archives and
-// packages (§9 of the design). It fails if something has none, or one that it does not know.
+// packages (§9 of the design). It fails if something has none, or a text that nobody has reviewed. Then it
+// prints the lines that are missing in reviewed.txt: read the texts before you add them.
 //
 //	go run ./scripts/licenses > THIRD_PARTY_LICENSES.txt
 package main
@@ -7,7 +8,9 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -24,7 +27,7 @@ var platforms = []string{"darwin/arm64", "darwin/amd64", "linux/amd64", "linux/a
 
 // extras are for what is inside of a package without its license, by the path of the package.
 var extras = map[string]extra{
-	"tinygo.org/x/espflasher/pkg/espflasher": {"esp-flasher-stub (in tinygo.org/x/espflasher)", "extra/esp-flasher-stub.txt"},
+	"tinygo.org/x/espflasher/pkg/espflasher": {"esp-flasher-stub (in tinygo.org/x/espflasher)", "extra/LICENSE.esp-flasher-stub"},
 }
 
 type extra struct{ name, file string }
@@ -32,12 +35,15 @@ type extra struct{ name, file string }
 //go:embed extra
 var extraTexts embed.FS
 
+//go:embed reviewed.txt
+var reviewedList string
+
 var (
 	textFile    = regexp.MustCompile(`(?i)^(licen[sc]es?|copying|unlicense|notice|copyright|patents)([-._].*)?$`)
 	licenseFile = regexp.MustCompile(`(?i)^(licen[sc]es?|copying|unlicense)([-._].*)?$`)
 )
 
-type text struct{ file, content string }
+type text struct{ path, content string }
 
 type component struct {
 	kinds []string
@@ -64,7 +70,7 @@ func run(out io.Writer) error {
 	}
 	for _, name := range names {
 		for _, t := range components[name].texts {
-			fmt.Fprintf(&page, "\n%s\n%s, %s\n\n%s\n", strings.Repeat("=", 80), name, t.file, strings.TrimSpace(t.content))
+			fmt.Fprintf(&page, "\n%s\n%s, %s\n\n%s\n", strings.Repeat("=", 80), name, filepath.Base(t.path), strings.TrimSpace(t.content))
 		}
 	}
 	_, err = out.Write(page.Bytes())
@@ -77,7 +83,7 @@ func collect() (map[string]component, error) {
 		return nil, err
 	}
 	folder, version, _ := strings.Cut(strings.TrimSpace(root), "\n")
-	files := map[string]map[string]bool{} // of each component
+	files := map[string]map[string]bool{} // paths, of each component
 	add := func(name, from, to string) error {
 		if files[name] == nil {
 			files[name] = map[string]bool{}
@@ -87,7 +93,7 @@ func collect() (map[string]component, error) {
 	if err := add("Go "+strings.TrimPrefix(strings.TrimSpace(version), "go"), folder, folder); err != nil {
 		return nil, err
 	}
-	components := map[string]component{}
+	texts := map[string][]text{} // of each component
 	for _, platform := range platforms {
 		goos, goarch, _ := strings.Cut(platform, "/")
 		list, err := goCommand([]string{"CGO_ENABLED=0", "GOOS=" + goos, "GOARCH=" + goarch}, "list", "-deps", "-f",
@@ -109,16 +115,56 @@ func collect() (map[string]component, error) {
 				if err != nil {
 					return nil, err
 				}
-				components[e.name] = component{[]string{kind(string(content))}, []text{{filepath.Base(e.file), string(content)}}}
+				texts[e.name] = []text{{"scripts/licenses/" + e.file, string(content)}}
 			}
 		}
 	}
 	for name, paths := range files {
-		c, err := read(paths)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
+		for _, path := range slices.Sorted(maps.Keys(paths)) {
+			content, err := os.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+			texts[name] = append(texts[name], text{path, string(content)})
+		}
+	}
+	reviewed, err := parseReviewed(reviewedList)
+	if err != nil {
+		return nil, err
+	}
+	return check(texts, reviewed)
+}
+
+// check compares all texts with the reviewed ones.
+func check(texts map[string][]text, reviewed map[string]review) (map[string]component, error) {
+	components := map[string]component{}
+	var problems []string
+	for _, name := range slices.Sorted(maps.Keys(texts)) {
+		c := component{texts: texts[name]}
+		licensed := false
+		module, _, _ := strings.Cut(name, " ")
+		for _, t := range c.texts {
+			file := filepath.Base(t.path)
+			print := fingerprint(t.content)
+			known := reviewed[module+" "+file]
+			if known.fingerprint != print {
+				problems = append(problems, fmt.Sprintf("read %s, then add to scripts/licenses/reviewed.txt, or change there:\n  %s KIND %s %s",
+					t.path, print, module, file))
+			}
+			if licenseFile.MatchString(file) {
+				licensed = true
+				if !slices.Contains(c.kinds, known.kind) {
+					c.kinds = append(c.kinds, known.kind)
+				}
+			}
+		}
+		if !licensed {
+			problems = append(problems, name+" has no file with a license")
 		}
 		components[name] = c
+	}
+	if problems != nil {
+		return nil, errors.New(strings.Join(problems, "\n"))
 	}
 	return components, nil
 }
@@ -141,48 +187,37 @@ func find(from, to string, found map[string]bool) error {
 	}
 }
 
-func read(paths map[string]bool) (component, error) {
-	var c component
-	for _, path := range slices.Sorted(maps.Keys(paths)) {
-		content, err := os.ReadFile(path)
-		if err != nil {
-			return c, err
+// review is what somebody has found out about a text by reading it.
+type review struct{ fingerprint, kind string }
+
+// parseReviewed reads reviewed.txt: by "component file", without a version.
+func parseReviewed(list string) (map[string]review, error) {
+	found := map[string]review{}
+	for line := range strings.Lines(list) {
+		if line = strings.TrimSpace(line); line == "" || line[0] == '#' {
+			continue
 		}
-		name := filepath.Base(path)
-		if licenseFile.MatchString(name) {
-			k := kind(string(content))
-			if k == "" {
-				return c, fmt.Errorf("the license in %s is not known. Read it, and add it to scripts/licenses if it fits to ours", path)
-			}
-			if !slices.Contains(c.kinds, k) {
-				c.kinds = append(c.kinds, k)
-			}
+		fields := strings.Fields(line)
+		if len(fields) != 4 {
+			return nil, fmt.Errorf("reviewed.txt: %q has not 4 fields", line)
 		}
-		c.texts = append(c.texts, text{name, string(content)})
+		found[fields[2]+" "+fields[3]] = review{fields[0], fields[1]}
 	}
-	if len(c.kinds) == 0 {
-		return c, fmt.Errorf("has no file with a license")
-	}
-	return c, nil
+	return found, nil
 }
 
-// kind recognizes the licenses that may be linked: those that only want their text to be passed on.
-func kind(content string) string {
-	words := strings.Join(strings.Fields(content), " ")
-	switch {
-	case strings.Contains(words, "GNU GENERAL PUBLIC") || strings.Contains(words, "GNU LESSER") || strings.Contains(words, "Mozilla Public"):
-		return ""
-	case strings.Contains(words, "Permission is hereby granted, free of charge, to any person obtaining a copy"):
-		return "MIT"
-	case strings.Contains(words, "Apache License Version 2.0"):
-		return "Apache-2.0"
-	case strings.Contains(words, "Redistribution and use in source and binary forms, with or without modification, are permitted"):
-		if strings.Contains(strings.ToLower(words), "neither the name") {
-			return "BSD-3-Clause"
+// notice is a line that only says who has the copyright. A line that says more counts as text.
+var notice = regexp.MustCompile(`(?i)^copyright (\(c\)|©)? *[0-9]{4}[0-9 ,-]*[^.;:]{1,40}\.?( all rights reserved\.?)?$`)
+
+// fingerprint is that of the text without line breaks and notices, which change with the years.
+func fingerprint(content string) string {
+	var words []string
+	for line := range strings.Lines(content) {
+		if line = strings.TrimSpace(line); !notice.MatchString(line) {
+			words = append(words, strings.Fields(line)...)
 		}
-		return "BSD-2-Clause"
 	}
-	return ""
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(words, " "))))[:32]
 }
 
 func goCommand(env []string, args ...string) (string, error) {

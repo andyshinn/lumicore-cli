@@ -81,7 +81,12 @@ func TestCompleteHidesStubs(t *testing.T) {
 func TestCompletionScripts(t *testing.T) {
 	check := map[string][]string{"bash": {"bash", "-n"}, "zsh": {"zsh", "-n"}, "fish": {"fish", "--no-execute"}}
 	for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {
-		script := newSession(t).must("completion", shell).out
+		s := newSession(t)
+		script := s.must("completion", shell).out
+		s.env["LUMICORE_JSON"] = "1" // must not change what the start file of a shell gets
+		if s.must("completion", shell).out != script || s.must("completion", shell, "--json").out != script {
+			t.Errorf("%s: another script with JSON", shell)
+		}
 		if !strings.Contains(script, "lumicore "+completeCommand) {
 			t.Errorf("%s: got %s", shell, script)
 		}

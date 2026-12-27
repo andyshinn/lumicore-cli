@@ -30,8 +30,20 @@ work='' new='' made=''
 clean_up() {
     [ -z "$work" ] || rm -rf "$work"
     [ -z "$new" ] || rm -f "$new"
-    # Only the folders that were made here, and only as long as they are empty.
+    # Only the folders that were made here, the last one first, and only as long as they are empty.
     printf '%s' "$made" | while IFS= read -r folder; do rmdir "$folder" 2>/dev/null || :; done
+}
+
+# Like mkdir -p, but remembers in $made what it made.
+make_folder() {
+    [ ! -d "$1" ] || return 0
+    make_folder "$(dirname "$1")"
+    if mkdir "$1"; then
+        made="$1
+$made"
+    else
+        [ -d "$1" ] || fail "cannot make $1. Choose another folder with --dir"
+    fi
 }
 
 # The name of the platform in the names of the files.
@@ -59,10 +71,7 @@ platform() {
 # download <url> <file>. Without --retry: with it, curl 8.14.1 of macOS reports success after a failure.
 download() {
     if has curl; then
-        case $1 in
-        https:*) curl -fsSL --proto '=https' --connect-timeout 20 -o "$2" "$1" ;;
-        *) curl -fsSL --connect-timeout 20 -o "$2" "$1" ;;
-        esac
+        curl -fsSL --proto "=${releases%%:*}" --connect-timeout 20 -o "$2" "$1" # also after a redirect
     elif has wget; then
         wget -q -O "$2" "$1"
     else
@@ -103,8 +112,9 @@ main() {
         dir=$HOME/.local/bin
     fi
     case $dir in /*) ;; *) dir=$PWD/$dir ;; esac
-    # Only tests set this.
-    releases=${LUMICORE_INSTALL_FROM:-https://github.com/andyshinn/lumicore-cli/releases}
+    case $dir in *"
+"*) fail "the folder has a line break in its name" ;; esac
+    releases=https://github.com/andyshinn/lumicore-cli/releases # the tests replace this line
 
     platform=$(platform)
     trap clean_up EXIT
@@ -132,13 +142,7 @@ main() {
     tar -xzf "$work/$file" -C "$work" lumicore || fail "cannot unpack $file"
     chmod 755 "$work/lumicore"
 
-    parent=$dir
-    while [ ! -d "$parent" ] && [ "$parent" != / ]; do
-        made="$made$parent
-"
-        parent=$(dirname "$parent")
-    done
-    mkdir -p "$dir" || fail "cannot make $dir. Choose another folder with --dir"
+    make_folder "$dir"
     [ ! -d "$dir/lumicore" ] || fail "$dir/lumicore is a folder"
     # Written next to the old one first, so that there is always a complete one.
     new=$(mktemp "$dir/.lumicore.XXXXXX") || fail "cannot write to $dir. Choose another folder with --dir"

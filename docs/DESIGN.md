@@ -122,6 +122,7 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 - **Warnings with `--json`** are lines of their own on stderr, `{"warning": {"message": "..."}}`. Hints and notes for people are left out.
   `--debug` lines are plain text and start with `debug: `.
 - A command without a result of the device still prints a document, such as `{"deleted": "desk"}`.
+- `completion` always writes the script, also with `--json`. It is for the start file of a shell, where `LUMICORE_JSON=1` may be set.
 - Nothing prompts unless stdin and stderr are both terminals, and never with `--json`.
 
 | Exit code | Meaning |
@@ -484,17 +485,23 @@ A tag `v<version>` runs GoReleaser. CLI versions are independent of firmware ver
 - **`install.sh`** is a file of each release and is run from `releases/latest/download`, so that it fits to the files. It takes the version from the names in
   `checksums.txt`, checks the SHA-256, and tries the program before it replaces an old one. It installs to `~/.local/bin` without `sudo`, unless told otherwise with
   `--dir`, and `--version` chooses another version. All of it is between `{` and `}`, so that a script that is cut off does nothing.
+  Its address is fixed, and no variable changes it.
   The checksums come from the same place as the files: they find a broken download, not somebody who can change the release.
 - The container is for network commands. mDNS and USB do not work in it without extra options. Its base has the certificates for downloads and a user without rights.
-- **Licenses.** `scripts/licenses` collects those of everything that is linked, for all platforms together, and of Go itself. It fails for a module without a
-  license or with one that it does not know, also in CI. What a module contains without saying so is listed there by hand: the stub of
+- **Licenses.** `scripts/licenses` collects those of everything that is linked, for all platforms together, and of Go itself. It fails, also in CI, for a module without a
+  license or with a text that nobody has read. `reviewed.txt` has a fingerprint of each text that somebody has, without the lines that only name the owner of the copyright.
+  So a new dependency, or one with another text, needs a look at its license. The error has the line to add. What a module contains without saying so is listed there by hand: the stub of
   `espflasher`, which Espressif has under MIT or Apache 2.0.
-- **The workflow** (`release.yml`) refuses a tag that is not `v<version>` or not on `main`. It then runs all of CI, which also makes a snapshot and installs it in
+- **The workflow** (`release.yml`) refuses a tag that is not `v<version>`, not on `main`, or older than a stable version that is out. It then runs all of CI, which also makes a snapshot and installs it in
   containers. Only if all of that passes, and the token can write to the tap, the job that publishes goes on: container image, GitHub release (a draft
   until all files are there), cask. These three cannot be done at once. If one fails, fix it and release the next version.
+  Versions are published one after the other, and the age is checked again just before. Otherwise `latest`, the cask and the install script could go back to an older version.
+  So there are no fixes for older versions.
 - **Token for the tap:** the token of a workflow only works in its own repository. `HOMEBREW_TAP_TOKEN` is a fine-grained personal access token, only for the repository
-  `andyshinn/homebrew-lumicore`, with "Contents: read and write" and nothing else. It is a secret of the environment `release`, which only takes tags `v*`,
-  so no other workflow run can read it. It expires, after a year at most.
+  `andyshinn/homebrew-lumicore`, with "Contents: read and write" and nothing else. It expires, after a year at most.
+- **Who can release** is decided by the settings of the repository, not by the workflow: a tag brings its own workflow, which could leave out all checks. So the token is a secret of
+  the environment `release`, which only takes tags `v*` and **needs the approval of the owner** for each run. A tag ruleset for `v*` lets only the owner create, move and delete them.
+  Before approving, look that the tag is on `main` and that CI has passed.
 - `lumicore version` also shows the firmware of the device if a host is set. If that does not answer, it is only a warning. A wrong choice of the device is an error. The oldest supported firmware is the first
   release. If an endpoint is missing, the error says that the firmware does not have the function, instead of showing a bare 404.
 

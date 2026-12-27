@@ -83,13 +83,19 @@ func (s *site) add(t *testing.T, version, script string) {
 
 const works = "#!/bin/sh\necho works\n"
 
-func script(t *testing.T) string {
+// script is install.sh with the address of the server. Nothing but a change of the file may choose another
+// address than that of GitHub: whoever chooses it, chooses the checksums too.
+func script(t *testing.T, s *site) string {
 	t.Helper()
 	text, err := os.ReadFile("../../install.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(text)
+	const line = "\n    releases=https://github.com/andyshinn/lumicore-cli/releases #"
+	if strings.Count(string(text), line) != 1 || strings.Count(string(text), "releases=") != 1 || strings.Contains(string(text), "LUMICORE_") {
+		t.Fatal("install.sh has not one fixed address")
+	}
+	return strings.Replace(string(text), line, "\n    releases="+s.URL+" #", 1)
 }
 
 // computer is where the script runs: an empty home and an empty folder for temporary files.
@@ -100,11 +106,11 @@ func newComputer(t *testing.T) computer {
 	return computer{home: t.TempDir(), temp: t.TempDir()}
 }
 
-func (c computer) run(s *site, script string, args ...string) (string, error) {
+func (c computer) run(script string, args ...string) (string, error) {
 	command := exec.Command("sh", append([]string{"-s", "--"}, args...)...)
 	command.Stdin = strings.NewReader(script)
 	command.Dir = c.home
-	command.Env = []string{"HOME=" + c.home, "TMPDIR=" + c.temp, "PATH=" + os.Getenv("PATH"), "LUMICORE_INSTALL_FROM=" + s.URL}
+	command.Env = []string{"HOME=" + c.home, "TMPDIR=" + c.temp, "PATH=" + os.Getenv("PATH")}
 	out, err := command.CombinedOutput()
 	return string(out), err
 }
@@ -134,11 +140,11 @@ func TestInstall(t *testing.T) {
 	c := newComputer(t)
 	const installed = ".local .local/bin .local/bin/lumicore"
 
-	out, err := c.run(s, script(t), "--version", "v1.2.3-rc.1")
+	out, err := c.run(script(t, s), "--version", "v1.2.3-rc.1")
 	if err != nil || c.files(t) != installed || !strings.Contains(out, "is not in your PATH") {
 		t.Fatalf("%v: %s, %s", err, out, c.files(t))
 	}
-	if out, err = c.run(s, script(t)); err != nil || c.files(t) != installed { // the latest one, over the old one
+	if out, err = c.run(script(t, s)); err != nil || c.files(t) != installed { // the latest one, over the old one
 		t.Fatalf("%v: %s, %s", err, out, c.files(t))
 	}
 	got, err := exec.Command(filepath.Join(c.home, ".local/bin/lumicore")).Output()
@@ -147,7 +153,7 @@ func TestInstall(t *testing.T) {
 	}
 
 	c = newComputer(t)
-	if out, err := c.run(s, script(t), "--dir", "my tools/bin"); err != nil || c.files(t) != "my tools my tools/bin my tools/bin/lumicore" {
+	if out, err := c.run(script(t, s), "--dir", "my tools/bin"); err != nil || c.files(t) != "my tools my tools/bin my tools/bin/lumicore" {
 		t.Errorf("%v: %s, %s", err, out, c.files(t))
 	}
 }
@@ -184,7 +190,7 @@ func TestFailureLeavesNothing(t *testing.T) {
 			s.add(t, "1.2.3", works)
 			test.change(s)
 			c := newComputer(t)
-			out, err := c.run(s, script(t), test.args...)
+			out, err := c.run(script(t, s), test.args...)
 			if err == nil || !strings.Contains(out, test.want) || c.files(t) != "" {
 				t.Errorf("%v: %s, left behind: %s", err, out, c.files(t))
 			}
@@ -197,11 +203,11 @@ func TestFailedUpdate(t *testing.T) {
 	s := newSite(t)
 	s.add(t, "1.2.3", works)
 	c := newComputer(t)
-	if out, err := c.run(s, script(t)); err != nil {
+	if out, err := c.run(script(t, s)); err != nil {
 		t.Fatal(out)
 	}
 	s.add(t, "1.2.4", "#!/bin/sh\nexit 1\n")
-	if out, err := c.run(s, script(t)); err == nil {
+	if out, err := c.run(script(t, s)); err == nil {
 		t.Error(out)
 	}
 	got, _ := exec.Command(filepath.Join(c.home, ".local/bin/lumicore")).Output()
@@ -214,7 +220,7 @@ func TestFailedUpdate(t *testing.T) {
 func TestCutOff(t *testing.T) {
 	s := newSite(t)
 	s.add(t, "1.2.3", works)
-	text := strings.TrimSpace(script(t))
+	text := strings.TrimSpace(script(t, s))
 	var group sync.WaitGroup
 	slots := make(chan struct{}, runtime.NumCPU())
 	c := newComputer(t)
@@ -225,11 +231,32 @@ func TestCutOff(t *testing.T) {
 		slots <- struct{}{}
 		group.Go(func() {
 			defer func() { <-slots }()
-			_, _ = c.run(s, text[:length])
+			_, _ = c.run(text[:length])
 		})
 	}
 	group.Wait()
 	if len(s.requests) != 0 || c.files(t) != "" {
 		t.Errorf("requests: %q, files: %s", s.requests, c.files(t))
+	}
+}
+
+// Only what the script made itself may be removed after a failure.
+func TestFailureKeepsOtherFolders(t *testing.T) {
+	s := newSite(t)
+	s.add(t, "1.2.3", "#!/bin/sh\nexit 1\n")
+	c := newComputer(t)
+	for _, folder := range []string{"other", "there/empty"} {
+		if err := os.MkdirAll(filepath.Join(c.home, folder), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const before = "other there there/empty"
+	for _, dir := range []string{
+		"there/empty", "there/empty/new/bin", "there/new/../bin",
+		c.home + "/new\n" + c.home + "/other",
+	} {
+		if out, err := c.run(script(t, s), "--dir", dir); err == nil || c.files(t) != before {
+			t.Errorf("%q: %v: %s, %s", dir, err, out, c.files(t))
+		}
 	}
 }

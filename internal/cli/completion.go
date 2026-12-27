@@ -32,7 +32,7 @@ func (c *CompletionCmd) Run(app *App) error {
 	if err != nil {
 		return err
 	}
-	return app.Out.File(map[string]string{"shell": c.Shell, "script": string(script)}, script)
+	return app.Out.Shell(string(script))
 }
 
 // completeCommand is what the scripts call at each completion, with the words after "lumicore" up to the
@@ -116,7 +116,7 @@ func completeValue(value *kong.Value, placeholder, before, current string) []str
 	}
 	if names == "" {
 		if slices.Contains([]string{"file", "path", "folder"}, strings.ToLower(placeholder)) {
-			return []string{completeFiles}
+			return []string{completeFiles + "\n"}
 		}
 		return nil
 	}
@@ -132,9 +132,9 @@ func propose(found []string, word, help, current string) []string {
 		return found
 	}
 	if help == "" {
-		return append(found, word)
+		return append(found, word+"\n")
 	}
-	return append(found, word+"\t"+help)
+	return append(found, word+"\t"+help+"\n")
 }
 
 func findChild(node *kong.Node, name string) *kong.Node {

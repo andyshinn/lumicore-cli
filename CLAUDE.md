@@ -33,7 +33,7 @@ LUMICORE_TEST_HOST=<address> go test -count=1 ./internal/apitest    # is the fak
 - `internal/profile/`: the config file, and the choice of host and token
 - `internal/release/`: releases of the firmware: manifest, checksums, downloads, cache. `releasetest/` makes some for tests
 - `internal/output/`: results, errors, exit codes, questions, progress. The other packages print nothing
-- `scripts/licenses/`: the licenses of what is linked. A new dependency must have one that it knows
+- `scripts/licenses/`: the licenses of what is linked. Read that of a new dependency, then add it to `reviewed.txt`
 
 A release is a tag `v<version>` on `main`: `.goreleaser.yaml`, `install.sh` and §9 of the design.
 

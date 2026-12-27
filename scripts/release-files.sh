@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 out=$1
 mkdir -p "$out/completions"
 go run ./scripts/licenses >"$out/THIRD_PARTY_LICENSES.txt"
-completion() { go run ./cmd/lumicore completion "$1" --json=false >"$out/completions/$2"; }
+completion() { go run ./cmd/lumicore completion "$1" >"$out/completions/$2"; }
 completion bash lumicore.bash
 completion zsh _lumicore # zsh finds it by this name
 completion fish lumicore.fish

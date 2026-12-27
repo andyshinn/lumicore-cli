@@ -63,16 +63,16 @@ script() {
     "$tool" network create "$run" >/dev/null
     "$tool" run --platform "linux/$arch" -d --name "$run-web" --network "$run" -v "$PWD/dist:/dist:ro" -v "$PWD/install.sh:/install.sh:ro" busybox sh -euc '
         mkdir -p /srv/latest/download "/srv/download/v$1"
-        ln -s /dist/checksums.txt /install.sh /srv/latest/download/
+        ln -s /dist/checksums.txt /srv/latest/download/
+        sed "s#releases=https://[^ ]*#releases=http://$2#" /install.sh >/srv/latest/download/install.sh
         ln -s /dist/*.tar.gz /srv/download/"v$1"/
-        exec httpd -f -h /srv' web "$version" >/dev/null
+        exec httpd -f -h /srv' web "$version" "$run-web" >/dev/null
     local install='
-        export LUMICORE_INSTALL_FROM=http://$1
         for _ in $(seq 20); do # until the server and its name are there
-            $2 $LUMICORE_INSTALL_FROM/latest/download/checksums.txt >/dev/null 2>&1 && break
+            $2 http://$1/latest/download/checksums.txt >/dev/null 2>&1 && break
             sleep 1
         done
-        $2 $LUMICORE_INSTALL_FROM/latest/download/install.sh | sh
+        $2 http://$1/latest/download/install.sh | sh
         test "$(~/.local/bin/lumicore version | head -n 1 | cut -d " " -f 2)" = "$3"
         test "$(find ~/.local -type f)" = ~/.local/bin/lumicore'
     "$tool" run --platform "linux/$arch" --rm --network "$run" alpine sh -euc "$install" sh "$run-web" "wget -qO-" "$version"
