@@ -9,9 +9,10 @@ is the API, and `components/lc_http/src/http_api.cpp` is the code behind it.
 ## Commands
 
 ```bash
-mise install                          # Go, golangci-lint, shellcheck
-mise run check                        # what CI checks: lint, test and cross at the same time
+mise install                          # Go, golangci-lint, shellcheck, actionlint, GoReleaser
+mise run check                        # what CI checks: lint, test, cross and licenses at the same time
 mise run build                        # ./lumicore
+mise run packages                     # the files of a release, installed in containers. Publishes nothing. CONTAINER=podman without Docker
 go test ./internal/cli -run State     # some tests
 go test ./internal/cli -update        # write the golden files. Read their diff before you commit it
 LUMICORE_TEST_HOST=<address> go test -count=1 ./internal/apitest    # is the fake device still like a real one?
@@ -32,6 +33,9 @@ LUMICORE_TEST_HOST=<address> go test -count=1 ./internal/apitest    # is the fak
 - `internal/profile/`: the config file, and the choice of host and token
 - `internal/release/`: releases of the firmware: manifest, checksums, downloads, cache. `releasetest/` makes some for tests
 - `internal/output/`: results, errors, exit codes, questions, progress. The other packages print nothing
+- `scripts/licenses/`: the licenses of what is linked. A new dependency must have one that it knows
+
+A release is a tag `v<version>` on `main`: `.goreleaser.yaml`, `install.sh` and §9 of the design.
 
 ## Add a command
 
@@ -52,6 +56,9 @@ LUMICORE_TEST_HOST=<address> go test -count=1 ./internal/apitest    # is the fak
    ...
    return app.Out.Result(result.Raw, func(t *output.Text) { t.Field("Name", "%s", result.Value.Name) })
    ```
+
+   Completion follows from this struct. Fixed values that the device checks go into the tag `values:"a,b"`, and an argument that is a file has the name
+   `file` or the placeholder `FILE`, `PATH` or `FOLDER`.
 
 4. **Tests** in `<noun>_test.go` with `on(t, device)` and `golden`, `must` or `fails`. Then `-update` for the help.
 5. A part in `scripts/device-test.sh` that restores what it changes.

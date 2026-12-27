@@ -214,13 +214,12 @@ func TestFailedUpdate(t *testing.T) {
 func TestCutOff(t *testing.T) {
 	s := newSite(t)
 	s.add(t, "1.2.3", works)
-	text := script(t)
-	end := strings.LastIndex(text, "}")
+	text := strings.TrimSpace(script(t))
 	var group sync.WaitGroup
 	slots := make(chan struct{}, runtime.NumCPU())
 	c := newComputer(t)
-	for length := 0; length <= end; length++ {
-		if length%7 != 0 && length < end-200 { // all of them near the end, where it is most likely to go wrong
+	for length := range text {
+		if length%7 != 0 && length < len(text)-200 { // all of them near the end, where it is most likely to go wrong
 			continue
 		}
 		slots <- struct{}{}

@@ -1,7 +1,7 @@
 # Lumicore CLI — Design
 
 **First written:** 2026-12-27
-**Status:** C0, C1, C2, C3 and C5 are done (2026-12-27).
+**Status:** C0, C1, C2, C3 and C5 are done (2026-12-27). C6 is ready, but nothing is published yet.
 **Goal:** One binary, `lumicore`, to flash, set up, control and update a Lumicore LED controller and to develop
 effects for it, for people, scripts and agents.
 
@@ -60,7 +60,8 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | `usb list` | Serial ports |
 | `usb flash`, `usb wifi`, `usb token`, `usb log`, `usb setup` | §7 |
 | `profile list`, `add <name> --host H`, `use <name>`, `delete <name>` | Devices known to the CLI (§4) |
-| `version`, `completion <shell>` | |
+| `version` | Version, commit and its date, and the firmware of the device if one is chosen |
+| `completion <bash\|zsh\|fish\|powershell>` | The completion script (§2.4) |
 
 - `config` is always the device's. The CLI's own settings are only `profile`.
 - Commands that change the light take `--transition-ms`, if the endpoint accepts it (FW §6.3).
@@ -99,6 +100,14 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
   answers with the same preset. If that `DELETE` fails, both are there and the error says so. It needs room for one more preset for a moment. A damaged preset cannot be renamed.
 - `preset save` and `rename` look at the list and ask before they replace another preset. The device cannot do that check together with the
   change, so one that somebody saves in the same moment can still be replaced.
+
+### 2.4 Completion
+
+- It proposes commands, options and their fixed values, and names of files where a file is wanted. It never asks the device or reads the config.
+- The four scripts are short and never change with the commands: they call `lumicore __complete <word>... +<last word>`, which answers from the grammar
+  that also makes the help. So a new command is completed without more work. `__complete` is not in the help and not an interface.
+- The values come from Kong's `enum`, or from the tag `values` for those that something else checks, such as the device. Those of `values` are proposals only.
+- They were tried on 2026-12-27 in bash 3.2 and 5.3, zsh, fish and PowerShell 7.
 
 ---
 
@@ -443,7 +452,9 @@ internal/flash/      wrapper around espflasher
 - `internal/release/releasetest` makes images and releases, and serves them at the addresses of GitHub.
 - `LUMICORE_TEST_HOST=<address> go test ./internal/apitest` sends the same requests to a real device, to check that the fake one still behaves like it.
   A config that must be refused goes there with an `If-Match` that never fits, so that it is not saved even if the device takes it.
-- Golden files for help, text and JSON output of each command.
+- Golden files for help, text and JSON output of each command. The commands in the README must exist.
+- `scripts/install` runs `install.sh` against a server with made-up releases, also cut off at many places, on macOS and Linux.
+- `scripts/test-packages.sh` installs a snapshot in containers: `.deb`, `.rpm`, image, and the script with curl and with BusyBox.
 - Improv and the token line are tested on recorded bytes, with a made-up token.
 - `scripts/device-test.sh` runs the built binary against a real board. It restores state and config afterwards. Of the config it
   only changes `led_count`, never a pin, and it puts it back only if nobody else has changed it. The cleanup is done by
@@ -460,15 +471,31 @@ A tag `v<version>` runs GoReleaser. CLI versions are independent of firmware ver
 
 | Platform | Files |
 |---|---|
-| macOS arm64, amd64 | `.tar.gz`, Homebrew tap |
+| macOS arm64, amd64 | `.tar.gz`, Homebrew tap, install script |
 | Linux amd64, arm64, armv7 | `.tar.gz`, `.deb`, `.rpm`, container image on GHCR (no armv7), install script |
 | Windows amd64 | `.zip` with `lumicore.exe` |
 
+- The archives have the completions, the licenses and the README. The packages and the cask install the completions, the install script only the program.
+- `mise run snapshot` makes all of it in `dist` without publishing, and `mise run packages` also installs it in containers.
+
 - GoReleaser has deprecated Homebrew formulas for prebuilt binaries, so the tap, `andyshinn/homebrew-lumicore`, has a cask.
-- **macOS builds are not signed.** The cask removes the quarantine mark after the install, as GoReleaser documents. The install
+  It is only for macOS: on Linux there are the packages and the script. It is not changed by a pre-release.
+- **macOS builds are not signed.** The cask removes the quarantine mark after the install, with an `install_steps` hook as GoReleaser documents. The install
   script does not set it. A file downloaded with a browser is blocked at first, which the README explains.
-- The install script checks the SHA-256 and installs to `~/.local/bin` without `sudo`, unless told otherwise.
-- The container is for network commands. mDNS and USB do not work in it without extra options.
+- **`install.sh`** is a file of each release and is run from `releases/latest/download`, so that it fits to the files. It takes the version from the names in
+  `checksums.txt`, checks the SHA-256, and tries the program before it replaces an old one. It installs to `~/.local/bin` without `sudo`, unless told otherwise with
+  `--dir`, and `--version` chooses another version. All of it is between `{` and `}`, so that a script that is cut off does nothing.
+  The checksums come from the same place as the files: they find a broken download, not somebody who can change the release.
+- The container is for network commands. mDNS and USB do not work in it without extra options. Its base has the certificates for downloads and a user without rights.
+- **Licenses.** `scripts/licenses` collects those of everything that is linked, for all platforms together, and of Go itself. It fails for a module without a
+  license or with one that it does not know, also in CI. What a module contains without saying so is listed there by hand: the stub of
+  `espflasher`, which Espressif has under MIT or Apache 2.0.
+- **The workflow** (`release.yml`) refuses a tag that is not `v<version>` or not on `main`. It then runs all of CI, which also makes a snapshot and installs it in
+  containers. Only if all of that passes, and the token can write to the tap, the job that publishes goes on: container image, GitHub release (a draft
+  until all files are there), cask. These three cannot be done at once. If one fails, fix it and release the next version.
+- **Token for the tap:** the token of a workflow only works in its own repository. `HOMEBREW_TAP_TOKEN` is a fine-grained personal access token, only for the repository
+  `andyshinn/homebrew-lumicore`, with "Contents: read and write" and nothing else. It is a secret of the environment `release`, which only takes tags `v*`,
+  so no other workflow run can read it. It expires, after a year at most.
 - `lumicore version` also shows the firmware of the device if a host is set. If that does not answer, it is only a warning. A wrong choice of the device is an error. The oldest supported firmware is the first
   release. If an endpoint is missing, the error says that the firmware does not have the function, instead of showing a bare 404.
 
