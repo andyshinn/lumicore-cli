@@ -1,0 +1,22 @@
+Usage: lumicore effect <command> [flags]
+
+Effects on the device, and developing them.
+
+Flags:
+  -h, --help               Show context-sensitive help.
+      --host=ADDRESS       Address of the device ($LUMICORE_HOST).
+      --profile=NAME       Use the device of this profile ($LUMICORE_PROFILE).
+      --token-file=PATH    Read the token of the device from this file, - for
+                           stdin (or $LUMICORE_TOKEN).
+      --json               Write JSON ($LUMICORE_JSON=1).
+      --yes                Do not ask before deleting or replacing something.
+      --debug              Show the requests on stderr, without the token.
+
+Commands:
+  effect list (ls)       List the effects.
+  effect show (s)        Show the parameters of an effect.
+  effect timing (t)      Set the transition time of an effect.
+  effect push            Store a script on the device.
+  effect pull            Download a script.
+  effect delete (del)    Delete a script from the device.
+  effect dev             Run a script on each save, without storing it.

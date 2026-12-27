@@ -1,0 +1,21 @@
+Usage: lumicore preset <command> [flags]
+
+Saved looks.
+
+Flags:
+  -h, --help               Show context-sensitive help.
+      --host=ADDRESS       Address of the device ($LUMICORE_HOST).
+      --profile=NAME       Use the device of this profile ($LUMICORE_PROFILE).
+      --token-file=PATH    Read the token of the device from this file, - for
+                           stdin (or $LUMICORE_TOKEN).
+      --json               Write JSON ($LUMICORE_JSON=1).
+      --yes                Do not ask before deleting or replacing something.
+      --debug              Show the requests on stderr, without the token.
+
+Commands:
+  preset list (ls)       List the presets.
+  preset save (s)        Save the effect that is selected now, with its
+                         parameters.
+  preset apply (a)       Show a preset.
+  preset rename (r)      Rename a preset.
+  preset delete (del)    Delete a preset. The light does not change.

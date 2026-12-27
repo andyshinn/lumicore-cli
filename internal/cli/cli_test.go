@@ -19,7 +19,7 @@ import (
 	"github.com/andyshinn/lumicore-cli/internal/output"
 )
 
-// commands returns the built commands and the stubs, as arguments.
+// commands returns the names of the built commands and of the stubs.
 func commands(t *testing.T) (built, stubs []string) {
 	t.Helper()
 	parser, err := kong.New(&grammar{}, kong.Name("lumicore"), kong.PostBuild(hideStubs))
@@ -37,14 +37,17 @@ func commands(t *testing.T) (built, stubs []string) {
 	return built, stubs
 }
 
-// The help of the program and of each command. That of the nouns follows from it.
+// The help of the program, the nouns and each command. The first two also have the aliases, which must not change.
 func TestHelp(t *testing.T) {
 	t.Setenv("COLUMNS", "80")
 	compare(t, "help/lumicore", newSession(t).must("--help").out)
 	built, _ := commands(t)
 	for _, name := range built {
-		name, _, _ = strings.Cut(name, " <") // without the arguments
-		name, _, _ = strings.Cut(name, " [")
+		if noun, _, ok := strings.Cut(name, " "); ok {
+			compare(t, "help/"+noun, newSession(t).must(noun, "--help").out)
+		}
+	}
+	for _, name := range built {
 		r := newSession(t).must(append(strings.Fields(name), "--help")...)
 		compare(t, "help/"+strings.ReplaceAll(name, " ", "_"), r.out)
 	}
