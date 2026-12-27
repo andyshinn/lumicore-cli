@@ -33,6 +33,18 @@ linters:
           deny:
             - pkg: github.com/BurntSushi/toml
               desc: only internal/profile reads the config file
+        serial:
+          list-mode: lax
+          files: ["$all", "!**/internal/serial/**", "!**/internal/flash/**"]
+          deny:
+            - pkg: go.bug.st/serial
+              desc: only internal/serial opens ports, and internal/flash for its library
+        flash:
+          list-mode: lax
+          files: ["$all", "!**/internal/flash/**"]
+          deny:
+            - pkg: tinygo.org/x/espflasher
+              desc: only internal/flash writes firmware
     misspell:
       locale: US
     revive:
