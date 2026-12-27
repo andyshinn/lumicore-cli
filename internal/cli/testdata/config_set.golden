@@ -1,0 +1,33 @@
+$ lumicore config set led_count=30 device_name=a = 1 mdns_enabled=false clock_pin=-1
+Saved. The device uses it after a restart: lumicore device restart
+$ lumicore config set led_count=30 device_name=a = 1 mdns_enabled=false clock_pin=-1 --json
+{
+  "config": {
+    "device_name": "a = 1",
+    "hostname": "lumicore",
+    "mdns_enabled": false,
+    "pixel_type": "ws2812",
+    "color_order": "grb",
+    "white_position": "auto",
+    "data_pin": 16,
+    "clock_pin": -1,
+    "led_count": 30,
+    "button_pin": 0,
+    "current_limit_ma": 400,
+    "channel_ma": 20,
+    "brightness_factor": 100,
+    "relays": [
+      {
+        "name": "Strip power",
+        "pin": 12,
+        "mode": "light",
+        "active_low": false,
+        "open_drain": false,
+        "min_interval_ms": 1000,
+        "settle_ms": 50,
+        "off_delay_ms": 1000
+      }
+    ]
+  },
+  "restart_required": true
+}

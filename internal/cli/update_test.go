@@ -1,0 +1,258 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/andyshinn/lumicore-cli/internal/apitest"
+	"github.com/andyshinn/lumicore-cli/internal/output"
+	"github.com/andyshinn/lumicore-cli/internal/release"
+	"github.com/andyshinn/lumicore-cli/internal/release/releasetest"
+)
+
+const newBuild = "00112233aabbccdd"
+
+// thenChange is a Fault that changes the device and lets it answer then.
+func thenChange(d *apitest.Device, change func(*apitest.Device)) apitest.Fault {
+	return func(http.ResponseWriter, apitest.Request) bool {
+		change(d) // the lock is held
+		return false
+	}
+}
+
+func imageFile(t *testing.T, image []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "lumicore.bin")
+	if err := os.WriteFile(path, image, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func releases(t *testing.T) *release.Source {
+	t.Helper()
+	server := releasetest.Serve(t)
+	server.Publish("0.2.0", releasetest.New("0.2.0", newBuild))
+	return server.Source(t.TempDir())
+}
+
+func goodImage() []byte { return releasetest.Image(releasetest.ESP32, "0.2.0", newBuild) }
+
+func TestDeviceRestart(t *testing.T) {
+	d := apitest.New(t)
+	s := withToken(t, d)
+	s.golden(d, "device_restart", "device", "restart")
+	d.Next(apitest.Pass, apitest.Pass, d.Lose())
+	s.must("device", "restart") // the answer was lost, but it restarted
+	d.Update(func(d *apitest.Device) { d.ClearFaults() })
+	on(t, d).fails(output.ExitToken, "no_token", "device", "restart")
+}
+
+func TestDeviceRestartFails(t *testing.T) {
+	d := apitest.New(t)
+	s := withToken(t, d)
+	d.Next(apitest.Pass, apitest.Pass, apitest.Drop)
+	s.fails(output.ExitUnreachable, "unreachable", "device", "restart")
+	restarting := apitest.Answer(200, nil, `{"restarting":true}`)
+	d.Next(apitest.Pass, apitest.Pass, restarting)
+	s.fails(output.ExitError, "not_restarted", "device", "restart")
+
+	d = apitest.New(t)
+	s = withToken(t, d)
+	d.Next(apitest.Pass, apitest.Pass, func(w http.ResponseWriter, r apitest.Request) bool {
+		d.Info.ID = "ffffffffffff" // the address moves to another device
+		return restarting(w, r)
+	})
+	s.fails(output.ExitUnreachable, "unreachable", "device", "restart")
+}
+
+func TestDeviceUpdateFile(t *testing.T) {
+	d := apitest.New(t)
+	s := withToken(t, d)
+	file := imageFile(t, goodImage())
+	args := []string{"device", "update", "--file", file}
+	r := s.must(append(args, "--json")...)
+	want := `"to": {
+    "version": "0.2.0",
+    "build": "00112233aabbccdd",
+    "slot": "ota_1"
+  }`
+	if !strings.Contains(r.out, `"updated": true`) || !strings.Contains(r.out, want) {
+		t.Errorf("got %s", r.out)
+	}
+	if r := s.must(args...); !strings.Contains(r.out, "Nothing to do: the device runs this build already") {
+		t.Errorf("got %+v", r)
+	}
+	if n := countRequests(d, "POST", "/ota"); n != 1 {
+		t.Errorf("%d uploads", n)
+	}
+}
+
+func TestDeviceUpdateReports(t *testing.T) {
+	d := apitest.New(t)
+	s := withToken(t, d)
+	s.releases = releases(t)
+	s.golden(d, "device_update", "device", "update") // the second time there is nothing to do
+}
+
+func TestDeviceUpdateFailures(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		firmware apitest.Firmware
+		code     string
+	}{
+		{"crashes", apitest.Crashes, "rolled_back"},
+		{"crashes later", apitest.CrashesLater, "rolled_back"},
+		{"no Wi-Fi", apitest.NoWiFi, "not_confirmed"},
+		{"not confirmed", apitest.NoTrial, "not_confirmed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			d := apitest.New(t)
+			d.NewFirmware = test.firmware
+			withToken(t, d).fails(output.ExitUpdate, test.code, "device", "update", "--file", imageFile(t, goodImage()))
+			d.Advance(10 * time.Minute)
+			if d.Info.Firmware.Slot != "ota_0" || !d.Info.Firmware.Confirmed {
+				t.Errorf("the firmware is %+v", d.Info.Firmware)
+			}
+		})
+	}
+	d := apitest.New(t)
+	d.NewFirmware = apitest.CrashesLater
+	s := withToken(t, d)
+	s.releases = releases(t)
+	s.golden(d, "device_update_rolled_back", "device", "update", "--version", "v0.2.0")
+}
+
+// faultAtUpload lets a fault answer the upload and nothing before it.
+func faultAtUpload(d *apitest.Device, fault apitest.Fault) {
+	d.Update(func(d *apitest.Device) { d.ClearFaults() })
+	find := func(w http.ResponseWriter, r apitest.Request) bool {
+		if r.Path == "/ota" {
+			return fault(w, r)
+		}
+		return false
+	}
+	d.Next(find, find, find, find, find, find)
+}
+
+func TestDeviceUpdateBrokenConnection(t *testing.T) {
+	file := imageFile(t, goodImage())
+	update := func(d *apitest.Device) *session { return withToken(t, d) }
+	args := []string{"device", "update", "--file", file}
+
+	d := apitest.New(t)
+	faultAtUpload(d, d.Lose()) // it had everything
+	update(d).must(args...)
+
+	d = apitest.New(t)
+	faultAtUpload(d, apitest.Drop)
+	r := update(d).fails(output.ExitUpdate, "not_updated", args...)
+	if !strings.Contains(r.err, "keeps its firmware") {
+		t.Error(r.err)
+	}
+
+	d = apitest.New(t)
+	faultAtUpload(d, func(w http.ResponseWriter, r apitest.Request) bool {
+		d.Restart()
+		return apitest.Drop(w, r)
+	})
+	r = update(d).fails(output.ExitUpdate, "not_updated", args...)
+	if !strings.Contains(r.err, "restarted") {
+		t.Error(r.err)
+	}
+
+	d = apitest.New(t)
+	d.NewFirmware = apitest.NoWiFi
+	faultAtUpload(d, d.Lose())
+	update(d).fails(output.ExitUpdate, "update_unknown", args...)
+}
+
+func TestDeviceUpdateRefused(t *testing.T) {
+	d := apitest.New(t)
+	s := withToken(t, d)
+	damaged := goodImage()
+	damaged[10000] = 1
+	other := goodImage()
+	copy(other[80:], "other\x00\x00\x00")
+	for code, image := range map[string][]byte{
+		"invalid_image": damaged, "wrong_project": other, "not_firmware": []byte("text"),
+		"wrong_chip": releasetest.Image(releasetest.ESP32S3, "0.2.0", newBuild),
+	} {
+		s.fails(output.ExitRefused, code, "device", "update", "--file", imageFile(t, image))
+	}
+	if n := countRequests(d, "POST", "/ota"); n != 1 { // only the device can find the damage
+		t.Errorf("%d uploads", n)
+	}
+	file := imageFile(t, goodImage())
+	on(t, d).fails(output.ExitToken, "no_token", "device", "update", "--file", file)
+	s.env["LUMICORE_TOKEN"] = "wrong"
+	s.fails(output.ExitToken, "unauthorized", "device", "update", "--file", file)
+	s.env["LUMICORE_TOKEN"] = apitest.Token
+	s.fails(output.ExitUsage, "usage", "device", "update", "--file", file, "--version", "0.2.0")
+	s.fails(output.ExitUsage, "usage", "device", "update", "--pre", "--version", "0.2.0")
+	s.fails(output.ExitUsage, "usage", "device", "update", "--version", "latest")
+	d.Update(func(d *apitest.Device) { d.Info.Firmware.Confirmed = false })
+	s.fails(output.ExitRefused, "not_confirmed", "device", "update", "--file", file)
+}
+
+func TestDeviceUpdateBySomeoneElse(t *testing.T) {
+	d := apitest.New(t)
+	s := withToken(t, d)
+	file := imageFile(t, goodImage())
+	other := func(d *apitest.Device) {
+		d.Info.Firmware.Build, d.Info.Firmware.Slot = "ffffffffffffffff", "ota_1"
+	}
+	d.Next(apitest.Pass, apitest.Pass, apitest.Pass, thenChange(d, other))
+	s.fails(output.ExitUpdate, "other_build", "device", "update", "--file", file)
+	if n := countRequests(d, "POST", "/ota"); n != 0 {
+		t.Errorf("%d uploads", n)
+	}
+}
+
+func TestDeviceUpdateReleases(t *testing.T) {
+	d := apitest.New(t)
+	s := withToken(t, d)
+	server := releasetest.Serve(t)
+	s.releases = server.Source(t.TempDir())
+	s.fails(output.ExitError, "no_release", "device", "update")
+
+	server.Publish("0.0.9", releasetest.New("0.0.9", "0000000000000009"))
+	if r := s.must("device", "update"); !strings.Contains(r.out, "which is newer") || !strings.Contains(r.err, "--version 0.0.9") {
+		t.Errorf("got %+v", r)
+	}
+	server.Publish("0.3.0-rc1", releasetest.New("0.3.0-rc1", "0000000000000031"))
+	s.must("device", "update", "--pre")
+	if d.Info.Version != "0.3.0-rc1" {
+		t.Errorf("it runs %s", d.Info.Version)
+	}
+	s.must("device", "update", "--version", "0.0.9") // back
+	if d.Info.Version != "0.0.9" {
+		t.Errorf("it runs %s", d.Info.Version)
+	}
+	d.Update(func(d *apitest.Device) { d.Info.Chip.Model = "esp32c6" })
+	s.fails(output.ExitError, "unsupported_chip", "device", "update")
+	server.Close()
+	s.fails(output.ExitError, "download_failed", "device", "update")
+}
+
+func TestDeviceUpdateInterrupted(t *testing.T) {
+	d := apitest.New(t)
+	s := withToken(t, d)
+	ctx, cancel := context.WithCancel(t.Context())
+	wait := s.clock.Wait
+	s.clock.Wait = func(ctx context.Context, pause time.Duration) error {
+		cancel()
+		return wait(ctx, pause)
+	}
+	var out, err bytes.Buffer
+	exit := Main(ctx, []string{"device", "update", "--file", imageFile(t, goodImage())}, s.streams(&out, &err))
+	if exit != output.ExitInterrupted || !strings.Contains(err.String(), "The device goes on") {
+		t.Errorf("exit code %d, %s", exit, err.String())
+	}
+}

@@ -1,0 +1,21 @@
+$ lumicore device update
+Updated: 192.0.2.10:8080 runs 0.2.0, build 00112233aabbccdd in ota_1
+--- stderr
+192.0.2.10:8080 runs 0.1.0, build d6d4d7dad61c925c in ota_0. Sending build 00112233aabbccdd, 19 KB
+Installed. Waiting for the restart
+The new firmware runs. The device keeps it once it has been reachable for 30 seconds
+$ lumicore device update --json
+{
+  "updated": false,
+  "id": "0102a3040abc",
+  "from": {
+    "version": "0.2.0",
+    "build": "00112233aabbccdd",
+    "slot": "ota_1"
+  },
+  "to": {
+    "version": "0.2.0",
+    "build": "00112233aabbccdd",
+    "slot": "ota_1"
+  }
+}

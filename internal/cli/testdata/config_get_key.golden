@@ -1,0 +1,4 @@
+$ lumicore config get led_count
+60
+$ lumicore config get led_count --json
+60

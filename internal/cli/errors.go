@@ -8,6 +8,7 @@ import (
 	"github.com/andyshinn/lumicore-cli/internal/api"
 	"github.com/andyshinn/lumicore-cli/internal/output"
 	"github.com/andyshinn/lumicore-cli/internal/profile"
+	"github.com/andyshinn/lumicore-cli/internal/release"
 )
 
 const tokenHint = "Give it with --token-file or LUMICORE_TOKEN, or store it with: lumicore profile add"
@@ -20,6 +21,7 @@ func explain(err error) *output.Error {
 	var wrongDevice *api.WrongDeviceError
 	var badAnswer *api.AnswerError
 	var choice *profile.Error
+	var firmware *release.Error
 	switch {
 	case errors.As(err, &done):
 		return done
@@ -48,6 +50,8 @@ func explain(err error) *output.Error {
 		}
 	case errors.As(err, &badAnswer):
 		return &output.Error{Exit: output.ExitError, Code: badAnswer.Code, Message: badAnswer.Error()}
+	case errors.As(err, &firmware):
+		return &output.Error{Exit: output.ExitError, Code: firmware.Code, Message: firmware.Message}
 	case errors.As(err, &choice):
 		exit := output.ExitUsage
 		if choice.Code == "invalid_token" {

@@ -1,0 +1,23 @@
+$ lumicore config apply - --dry-run
+white_position: "auto" -> (none)
+led_count: 60 -> 30
+relays[0].pin: 12 -> 13.0e0
+$ lumicore config apply - --dry-run --json
+{
+  "changes": [
+    {
+      "key": "white_position",
+      "old": "auto"
+    },
+    {
+      "key": "led_count",
+      "old": 60,
+      "new": 30
+    },
+    {
+      "key": "relays[0].pin",
+      "old": 12,
+      "new": 13.0e0
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+$ lumicore config get
+device_name                Lumicore
+hostname                   lumicore
+mdns_enabled               true
+pixel_type                 ws2812
+color_order                grb
+white_position             auto
+data_pin                   16
+clock_pin                  -1
+led_count                  60
+button_pin                 0
+current_limit_ma           400
+channel_ma                 20
+brightness_factor          100
+relays[0].name             Strip power
+relays[0].pin              12
+relays[0].mode             light
+relays[0].active_low       false
+relays[0].open_drain       false
+relays[0].min_interval_ms  1000
+relays[0].settle_ms        50
+relays[0].off_delay_ms     1000
+$ lumicore config get --json
+{
+  "device_name": "Lumicore",
+  "hostname": "lumicore",
+  "mdns_enabled": true,
+  "pixel_type": "ws2812",
+  "color_order": "grb",
+  "white_position": "auto",
+  "data_pin": 16,
+  "clock_pin": -1,
+  "led_count": 60,
+  "button_pin": 0,
+  "current_limit_ma": 400,
+  "channel_ma": 20,
+  "brightness_factor": 100,
+  "relays": [
+    {
+      "name": "Strip power",
+      "pin": 12,
+      "mode": "light",
+      "active_low": false,
+      "open_drain": false,
+      "min_interval_ms": 1000,
+      "settle_ms": 50,
+      "off_delay_ms": 1000
+    }
+  ]
+}

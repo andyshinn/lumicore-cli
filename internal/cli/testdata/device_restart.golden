@@ -1,0 +1,9 @@
+$ lumicore device restart
+Restarted: 192.0.2.10:8080 answers again
+--- stderr
+Waiting for the restart
+$ lumicore device restart --json
+{
+  "id": "0102a3040abc",
+  "restarted": true
+}

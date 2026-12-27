@@ -1,0 +1,8 @@
+$ lumicore config get leds
+--- stderr
+error: the config has no field leds. It has: device_name, hostname, mdns_enabled, pixel_type, color_order, white_position, data_pin, clock_pin, led_count, button_pin, current_limit_ma, channel_ma, brightness_factor, relays
+--- exit code 2
+$ lumicore config get leds --json
+--- stderr
+{"error":{"code":"usage","message":"the config has no field leds. It has: device_name, hostname, mdns_enabled, pixel_type, color_order, white_position, data_pin, clock_pin, led_count, button_pin, current_limit_ma, channel_ma, brightness_factor, relays"}}
+--- exit code 2
