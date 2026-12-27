@@ -183,7 +183,7 @@ copy for `profile add` for each device.
 - The line for `profile add` has the address, because it is unique. Its name for the profile has only letters, digits and dashes, because
   the device's name can come from anybody and the line ends up in a shell.
 - To find nothing is exit code 0 and `{"devices": []}`. The possible reasons go to stderr, on macOS also the permission for the local
-  network. If no question can be sent, that is `unreachable`, exit code 3. This is what macOS does without the permission.
+  network. If no question can be sent, that is `unreachable`, exit code 3. macOS should do this without the permission. (unverified)
 
 **`.local` names** go to the system first. If it says no, or nothing for 500 ms, the CLI asks with mDNS itself, on each platform. This is needed
 on Linux: without cgo, Go does not use the system's mDNS there.
@@ -195,11 +195,15 @@ on Linux: without cgo, Go does not use the system's mDNS there.
 
 **How it asks.** Each interface with an IPv4 address gets two sockets, except loopback and VPNs, and each question goes out from both, once per second:
 
-- One with a port of its own, to which devices answer directly. It works if port 5353 is not shared, and through the Windows firewall.
-- One on the shared port 5353, where devices answer to all. Firewalls on Linux often let only that through.
+- One with a port of its own, to which devices answer directly. It works if port 5353 is not shared, and should get through the Windows firewall. (unverified)
+- One on the shared port 5353, where devices answer to all. Firewalls on Linux often let only that through. (unverified)
 - Repeating is necessary: in 8 rounds with two boards, single questions were often lost, but both boards had answered within 1.7 s in 7 of them.
 - There are no questions over IPv6, because the firmware has no IPv6 address.
 - Answers from outside of the networks of this computer are dropped (RFC 6762 §11).
+
+Tried on 2026-12-27: macOS, and the static binary (arm64) in a Linux container with a program that carried the mDNS packets between the container's
+network and the real one. Both found a real board and reached it by its `.local` name. Not tried: Linux directly in the network of the
+board, Linux with a firewall or a running Avahi, Windows, and macOS without the permission.
 
 **Library** (compared on 2026-12-27). `internal/discover` asks itself, with `github.com/miekg/dns` for the packets and `golang.org/x/net/ipv4` for the
 choice of the interface. Both are BSD-3-Clause and need no cgo.
