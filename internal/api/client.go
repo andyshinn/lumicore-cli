@@ -174,7 +174,12 @@ func (c *Client) try(ctx context.Context, req Request) (*Response, error) {
 	c.plain.CloseIdleConnections() // the device has few sockets
 	checked := oneConnection()
 	defer checked.CloseIdleConnections()
-	answer, err := c.send(ctx, checked, Request{Method: http.MethodGet, Path: infoPath})
+	identity := Request{Method: http.MethodGet, Path: infoPath}
+	same := req.reads() && req.Path == infoPath // then this is the answer already
+	if same {
+		identity.Timeout = req.Timeout
+	}
+	answer, err := c.send(ctx, checked, identity)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +193,7 @@ func (c *Client) try(ctx context.Context, req Request) (*Response, error) {
 	if !strings.EqualFold(info.Value.ID, c.opts.ExpectID) {
 		return nil, &WrongDeviceError{Host: c.host, Want: c.opts.ExpectID, Got: info.Value.ID}
 	}
-	if req.reads() && req.Path == infoPath {
+	if same {
 		return answer, nil
 	}
 	return c.send(ctx, checked, req)

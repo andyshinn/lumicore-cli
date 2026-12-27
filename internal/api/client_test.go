@@ -526,3 +526,15 @@ func TestPath(t *testing.T) {
 		t.Errorf("sent %v", got)
 	}
 }
+
+func TestInfoWithinKeepsItsTimeout(t *testing.T) {
+	d := apitest.New(t)
+	d.Next(func(http.ResponseWriter, apitest.Request) bool { time.Sleep(300 * time.Millisecond); return true })
+	c := client(d, api.Options{})
+	c.KeepDevice() // so the check of the device is the request itself
+	_, err := c.InfoWithin(t.Context(), 50*time.Millisecond)
+	var network *api.NetworkError
+	if !errors.As(err, &network) || !network.Timeout {
+		t.Errorf("got %v", err)
+	}
+}
