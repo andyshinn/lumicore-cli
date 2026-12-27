@@ -1,0 +1,24 @@
+[tools]
+go = "1.27.5"
+golangci-lint = "2.16.0"  # also in .github/workflows/ci.yml
+shellcheck = "0.11.0"
+
+[tasks.build]
+description = "Build ./lumicore"
+run = "CGO_ENABLED=0 go build -o lumicore ./cmd/lumicore"
+
+[tasks.lint]
+description = "go vet, golangci-lint and shellcheck"
+run = ["go vet ./...", "golangci-lint run", "shellcheck scripts/*.sh"]
+
+[tasks.test]
+description = "All tests"
+run = "go test -race ./..."
+
+[tasks.cross]
+description = "Compile for each platform of a release"
+run = "scripts/cross-build.sh"
+
+[tasks.check]
+description = "What CI checks"
+depends = ["lint", "test", "cross"]
