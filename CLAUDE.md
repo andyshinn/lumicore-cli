@@ -28,6 +28,7 @@ LUMICORE_TEST_HOST=<address> go test -count=1 ./internal/apitest    # is the fak
 - `internal/cli/`: the commands, one file per noun. No HTTP and no serial code
 - `internal/api/`: the only HTTP client for devices, one file per endpoint group
 - `internal/apitest/`: the fake device, one file per endpoint group
+- `internal/discover/`: the only mDNS client. Its answers are from anybody, so they never prove what a device is
 - `internal/profile/`: the config file, and the choice of host and token
 - `internal/output/`: results, errors, exit codes, questions, progress. The other packages print nothing
 

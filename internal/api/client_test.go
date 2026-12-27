@@ -159,6 +159,39 @@ func TestTokenStaysOnTheCheckedConnection(t *testing.T) {
 	}
 }
 
+// A .local name can have several addresses, and move to another device while its address is remembered.
+func TestLocalNameGetsTheTokenOnlyAfterTheCheck(t *testing.T) {
+	for name, use := range map[string]func(*testing.T){"system": api.LocalName, "mDNS": api.LocalNameFromNetwork} {
+		t.Run(name, func(t *testing.T) {
+			use(t)
+			d := apitest.New(t)
+			host := strings.Replace(d.Host(), "127.0.0.1", "lumicore.local", 1)
+			c := api.New(host, api.Options{Token: apitest.Token, ExpectID: d.Info.ID})
+			if err := c.CheckToken(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+
+			// The change can have been made when the connection breaks, so it is sent once.
+			d.Next(apitest.Pass, apitest.Drop)
+			_, err := c.Do(t.Context(), api.Request{Method: http.MethodPut, Path: "/x", Body: []byte("x"), Auth: true})
+			var network *api.NetworkError
+			if !errors.As(err, &network) || !network.Unsure {
+				t.Errorf("got %v", err)
+			}
+
+			d.Update(func(d *apitest.Device) { d.Info.ID = "ffffffffffff" })
+			var wrong *api.WrongDeviceError
+			if err := c.CheckToken(t.Context()); !errors.As(err, &wrong) {
+				t.Errorf("got %v", err)
+			}
+			want := []string{"GET /info", "GET /auth", "GET /info", "PUT /x", "GET /info"}
+			if got := paths(d); !slices.Equal(got, want) {
+				t.Errorf("requests %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestOnlyADeviceGetsTheToken(t *testing.T) {
 	for _, id := range []string{"server", "0102A3040ABC", "0102a3040abc0", ""} {
 		d := apitest.New(t)

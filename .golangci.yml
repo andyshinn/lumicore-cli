@@ -33,6 +33,14 @@ linters:
           deny:
             - pkg: github.com/BurntSushi/toml
               desc: only internal/profile reads the config file
+        mdns:
+          list-mode: lax
+          files: ["$all", "!**/internal/discover/**"]
+          deny:
+            - pkg: github.com/miekg/dns
+              desc: only internal/discover speaks mDNS
+            - pkg: golang.org/x/net
+              desc: only internal/discover speaks mDNS
     misspell:
       locale: US
     revive:
