@@ -19,17 +19,23 @@ export XDG_CONFIG_HOME=$tmp AppData=$tmp LUMICORE_HOST=$host
 curl() { command curl -q --noproxy '*' "$@"; }
 failed=0
 state=  # to put back
-slug=   # to delete
+slug=   # to delete. Only set once it is known that nobody has it
+dev=    # effect dev in the background
 
 # shellcheck disable=SC2329  # the trap calls it
 restore() {
+    if [[ -n $dev ]]; then
+        kill -INT "$dev" 2>/dev/null  # it ends its own script. If it cannot, the device does after 30 s
+        for _ in $(seq 75); do kill -0 "$dev" 2>/dev/null || break; sleep 0.2; done
+        kill -KILL "$dev" 2>/dev/null
+        wait "$dev" 2>/dev/null
+    fi
     if [[ -n $state ]]; then
         # Not with the CLI, which could be what is broken.
         curl -sf -m 15 --retry 3 -o /dev/null -X PATCH --data-binary "$state" "http://$host/api/v1/state" ||
             { echo "FAIL  the state was not put back: $state" >&2; status=1; }
     fi
     if [[ -n $slug ]]; then
-        with_token DELETE segments/0/live
         with_token DELETE "effects/$slug"
     fi
     rm -rf "$tmp"
@@ -147,20 +153,30 @@ event() {
     fail "dev: $1"
 }
 
+stored=''
 if [[ -n $token ]]; then
-    slug=cli-device-test
-    script=$tmp/$slug.lua
+    if ! stored=$(effects) || ! before=$(selected); then
+        echo "cannot read the effects" >&2
+        exit 1
+    fi
+fi
+if [[ -n $token ]] && jq -e 'has("live")' <<<"$before" >/dev/null; then
+    echo "skip  effect dev, push and delete: somebody uses a live script"
+elif [[ -n $token ]]; then
+    name=cli-device-test-$RANDOM
+    while jq -e --arg name "$name" 'any(.[]; .slug == $name)' <<<"$stored" >/dev/null; do
+        name=cli-device-test-$RANDOM
+    done
+    script=$tmp/$name.lua
     good='effect { name = "Test", version = 1 }
 function render(ctx, p) ctx:fade(1) end'
-    stored=$(effects)
-    before=$(selected)
 
     printf '%s\n' "$good" >"$script"
     "$lumicore" effect dev "$script" --json --token-file <(printf '%s' "$token") >"$tmp/dev" 2>"$tmp/dev.err" </dev/null &
     dev=$!
     event '.event == "running" and .segment.live and .segment.effect == null'
     printf '%s\nend\n' "$good" >"$script"  # in place
-    event '.event == "refused" and .error.line == 3 and (.error.message | contains("'"$slug"'.lua:3: "))'
+    event '.event == "refused" and .error.line == 3 and (.error.message | contains("'"$name"'.lua:3: "))'
     printf '%s\n-- 2\n' "$good" >"$tmp/new" && mv "$tmp/new" "$script"  # replaced
     event '.event == "running"'
     printf 'effect { name = "Test", version = 1 }\nfunction render()\n  nothing()\nend\n' >"$script"
@@ -171,17 +187,20 @@ function render(ctx, p) ctx:fade(1) end'
     kill -INT $dev
     event '.event == "ended" and .segment.effect != null and .segment.live == null'
     wait $dev
-    same $? 0 "effect dev ends with exit code 0"
+    ended=$?
+    dev=
+    same $ended 0 "effect dev ends with exit code 0"
     same "$(selected)" "$before" "the segment is as before"
     same "$(effects)" "$stored" "nothing was stored"
 
+    slug=$name
     check 0 ".slug == \"$slug\" and .name == \"Test\"" effect push "$script" --token-file <(printf '%s' "$token")
     check 0 ".slug == \"$slug\"" effect push "$script" --token-file <(printf '%s' "$token")
-    check 0 '.source | endswith("-- 3\n")' effect pull $slug
+    check 0 '.source | endswith("-- 3\n")' effect pull "$slug"
     printf 'effect {\n= }\n' >"$script"
     check 5 '.error | .code == "script_error" and .line == 2' effect push "$script" --token-file <(printf '%s' "$token")
     check 5 '.error.code == "builtin"' effect push "$tmp/fire.lua" --slug flow --token-file <(printf '%s' "$token")
-    check 0 ".deleted == \"$slug\"" effect delete $slug --yes --token-file <(printf '%s' "$token")
+    check 0 ".deleted == \"$slug\"" effect delete "$slug" --yes --token-file <(printf '%s' "$token")
     same "$(effects)" "$stored" "the script is gone"
 fi
 
