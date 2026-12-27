@@ -36,15 +36,76 @@ func commands(t *testing.T) (built, stubs []string) {
 	return built, stubs
 }
 
-// The help of each command. That of nouns and of the program follows from it, and would only make
-// branches conflict.
+// The help of the program and of each command. That of the nouns follows from it.
 func TestHelp(t *testing.T) {
 	t.Setenv("COLUMNS", "80")
+	compare(t, "help/lumicore", newSession(t).must("--help").out)
 	built, _ := commands(t)
 	for _, name := range built {
 		name, _, _ = strings.Cut(name, " <") // without the arguments
+		name, _, _ = strings.Cut(name, " [")
 		r := newSession(t).must(append(strings.Fields(name), "--help")...)
 		compare(t, "help/"+strings.ReplaceAll(name, " ", "_"), r.out)
+	}
+}
+
+// A noun without a verb, and the program without anything, show the help. So does "help".
+func TestHelpWithoutVerb(t *testing.T) {
+	t.Setenv("COLUMNS", "80")
+	d := apitest.New(t)
+	parser, err := kong.New(&grammar{}, kong.Name("lumicore"), kong.PostBuild(hideStubs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	program := newSession(t).must("--help").out
+	same := func(want string, args ...string) {
+		t.Helper()
+		if r := on(t, d).must(args...); r.out != want || r.err != "" {
+			t.Errorf("%q: got %s%s, want %s", args, r.out, r.err, want)
+		}
+	}
+	same(program)
+	same(program, "help")
+	same(program, "--json")
+	nouns := 0
+	for _, noun := range parser.Model.Children {
+		if noun.Hidden || noun.Leaf() {
+			continue
+		}
+		nouns++
+		want := newSession(t).must(noun.Name, "--help").out
+		same(want, noun.Name)
+		same(want, noun.Name, "--debug")
+		same(want, "help", noun.Name)
+		for _, verb := range noun.Children {
+			if !strings.Contains(want, "\n  "+noun.Name+" "+verb.Name) {
+				t.Errorf("%s is not in the help of %s", verb.Name, noun.Name)
+			}
+			if strings.Contains(program, "\n  "+noun.Name+" "+verb.Name) {
+				t.Errorf("%s %s is in the help of the program", noun.Name, verb.Name)
+			}
+			same(newSession(t).must(noun.Name, verb.Name, "--help").out, "help", noun.Name, verb.Name)
+		}
+	}
+	if nouns < 5 {
+		t.Errorf("only %d nouns", nouns)
+	}
+	if n := len(d.Requests()); n != 0 {
+		t.Errorf("%d requests were sent", n)
+	}
+}
+
+// The help of the program has no verbs, so an error in one must not lead there.
+func TestUsageErrorsPointToHelp(t *testing.T) {
+	for hint, args := range map[string][]string{
+		"lumicore --help":           {"nope"},
+		"lumicore state --help":     {"state", "nope"},
+		"lumicore state set --help": {"state", "set", "--nope"},
+		"lumicore usb --help":       {"help", "usb", "nope"},
+	} {
+		if r := newSession(t).run(args...); r.exit != output.ExitUsage || !strings.Contains(r.err, "See: "+hint+"\n") {
+			t.Errorf("%q: got %s", args, r.err)
+		}
 	}
 }
 
@@ -66,7 +127,8 @@ func TestStubsAreNotInHelp(t *testing.T) {
 func TestUsageErrors(t *testing.T) {
 	d := apitest.New(t)
 	for _, args := range [][]string{
-		{}, {"nope"}, {"state"}, {"state", "get", "x"}, {"state", "set"}, {"state", "set", "--transition-ms", "1"},
+		{"nope"}, {"state", "nope"}, {"--nope"}, {"state", "--nope"}, {"--host="}, {"state", "--host", ""},
+		{"help", "nope"}, {"help", "state", "nope"}, {"help", "state", "get", "x"}, {"help", "version", "x"}, {"state", "get", "x"}, {"state", "set"}, {"state", "set", "--transition-ms", "1"},
 		{"state", "set", "--power", "maybe"}, {"state", "set", "--power="}, {"state", "set", "--brightness", "256"},
 		{"state", "set", "--brightness", "101%"}, {"state", "set", "--fps", "x"}, {"state", "set", "--dither="}, {"state", "set", "--interrupt", ""},
 		{"version", "--host", "a", "--profile", "b"}, {"state", "get", "--host="},

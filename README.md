@@ -88,7 +88,8 @@ lumicore config set led_count=60 --restart
 lumicore device update
 ```
 
-`lumicore --help` lists all commands, and `lumicore state set --help` explains one.
+`lumicore` lists the commands, `lumicore state` what one of them can do, and `lumicore state set --help` explains that.
+`lumicore help state set` does the same.
 
 ## Write effects
 

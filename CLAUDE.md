@@ -49,7 +49,7 @@ A release is a tag `v<version>` on `main`: `.goreleaser.yaml`, `install.sh` and 
 2. **`internal/apitest/<group>.go`**: a function that returns its routes, added to `New`, and the state as a field of `Device` below the
    comment of your milestone. `route.auth` checks the token, `route.limit` the size. Read bodies with `parseObject` and
    `field`. Add requests to `contract_test.go` and run it against a board.
-3. **`internal/cli/<noun>.go`**: replace `Stub` in the struct with the verbs or fields. The command then appears in the help by
+3. **`internal/cli/<noun>.go`**: replace `Stub` in the struct with the verbs or fields. The command then appears in the help of its noun by
    itself; do not edit `cli.go`. `Run(app *App) error` is always the same:
 
    ```go

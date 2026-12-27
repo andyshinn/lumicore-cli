@@ -30,7 +30,8 @@ func TestReadme(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := parser.Parse(strings.Fields(line)); err != nil && exits == 0 && line != "usb" {
+		_, err = parser.Parse(strings.Fields(line))
+		if _, bare := needsCommand(err); err != nil && !bare && exits == 0 {
 			t.Errorf("lumicore %s: %v", line, err)
 		}
 	}

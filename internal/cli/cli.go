@@ -3,6 +3,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strconv"
 	"strings"
@@ -39,6 +40,7 @@ type grammar struct {
 	Profile_   ProfileCmd    `cmd:"" name:"profile" help:"Devices that this program knows."` //nolint:revive,staticcheck // Globals has Profile
 	Version    VersionCmd    `cmd:"" help:"Version of this program, and of the device if one is chosen."`
 	Completion CompletionCmd `cmd:"" help:"Completion for a shell."`
+	Help       HelpCmd       `cmd:"" help:"Help for a command."`
 }
 
 // Main runs one command and returns the exit code.
@@ -60,7 +62,7 @@ func run(ctx context.Context, args []string, env Env, out *output.Output) error 
 		kong.Name("lumicore"),
 		kong.Description("Control and set up Lumicore LED controllers."),
 		kong.Writers(env.Streams.Out, env.Streams.Err),
-		kong.ConfigureHelp(kong.HelpOptions{Compact: true, WrapUpperBound: 100}),
+		kong.ConfigureHelp(kong.HelpOptions{Compact: true, NoExpandSubcommands: true, WrapUpperBound: 100}),
 		kong.Exit(func(int) { helped = true }), // --help, the only one who calls it. Parsing goes on.
 		kong.PostBuild(hideStubs),
 	)
@@ -74,10 +76,13 @@ func run(ctx context.Context, args []string, env Env, out *output.Output) error 
 	if helped {
 		return nil
 	}
+	bare := false // no verb: the help says which there are
 	if err != nil {
-		e := output.Usage("%s", err)
-		e.Hint = "See: lumicore --help"
-		return e
+		parsed, ok := needsCommand(err)
+		if !ok {
+			return usageError(err)
+		}
+		command, bare = parsed, true
 	}
 	for _, flag := range command.Flags() {
 		// From a script with an empty variable. Going on would use another device than the one meant.
@@ -86,10 +91,26 @@ func run(ctx context.Context, args []string, env Env, out *output.Output) error 
 			return output.Usage("--%s is empty", flag.Name)
 		}
 	}
-	if err := checkBuilt(command.Selected()); err != nil {
-		return err
+	if selected := command.Selected(); selected != nil {
+		if err := checkBuilt(selected); err != nil {
+			return err
+		}
+	}
+	if bare {
+		return command.PrintUsage(false)
 	}
 	return command.Run(newApp(ctx, out, &g.Globals, env))
+}
+
+// usageError points to the help of the command that was given, because that of the program has only the nouns.
+func usageError(err error) error {
+	e := output.Usage("%s", err)
+	e.Hint = "See: lumicore --help"
+	var parseError *kong.ParseError
+	if errors.As(err, &parseError) && parseError.Context != nil {
+		e.Hint = seeHelp(selectedNode(parseError.Context))
+	}
+	return e
 }
 
 // wantsJSON looks for --json before the arguments are parsed, because errors in them are JSON too.

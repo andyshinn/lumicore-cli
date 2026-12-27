@@ -62,6 +62,7 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | `profile list`, `add <name> --host H`, `use <name>`, `delete <name>` | Devices known to the CLI (§4) |
 | `version` | Version, commit and its date, and the firmware of the device if one is chosen |
 | `completion <bash\|zsh\|fish\|powershell>` | The completion script (§2.4) |
+| `help [command]...` | The same as `--help` after the command |
 
 - `config` is always the device's. The CLI's own settings are only `profile`.
 - Commands that change the light take `--transition-ms`, if the endpoint accepts it (FW §6.3).
@@ -69,6 +70,9 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 - `effect show` and parameters are generated from the schema. The CLI has no code for any single effect.
 - Commands that delete something, replace a profile, a preset or a different local file, or erase flash ask first in a terminal. Without a
   terminal they need `--yes`. `push` does not ask: replacing the version on the device is what it is for.
+- The help of the program has only the first words of the commands, and that of a noun has its verbs.
+- `lumicore` and a noun without a verb, such as `lumicore usb`, show their help on stdout with exit code 0. A wrong verb or option is still exit code 2,
+  and the hint names the help of the command that was given. Help is always text, also with `--json`.
 - A command that is not built yet is not in the help. Calling it is exit code 2 with the code `not_built`.
 - An option with an empty value, such as `--host "$UNSET"`, is an error. Otherwise the default device would be used instead.
   An empty env variable counts as not set.

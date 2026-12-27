@@ -2,6 +2,7 @@ package cli
 
 import (
 	"embed"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -53,6 +54,14 @@ func complete(root *kong.Node, words []string) []string {
 		return nil
 	}
 	node, options, positional := root, true, 0
+	help := false // after "help", which takes the names of commands
+
+	owner := func() *kong.Node { // of the options
+		if help {
+			return root
+		}
+		return node
+	}
 	var waiting *kong.Flag // for its value
 	for _, word := range words[:last] {
 		switch {
@@ -61,11 +70,13 @@ func complete(root *kong.Node, words []string) []string {
 		case options && word == "--":
 			options = false
 		case options && len(word) > 1 && word[0] == '-':
-			if flag, _, hasValue := findFlag(node, word); flag != nil && !hasValue && !flag.IsBool() {
+			if flag, _, hasValue := findFlag(owner(), word); flag != nil && !hasValue && !flag.IsBool() {
 				waiting = flag
 			}
 		default:
-			if child := findChild(node, word); child != nil {
+			if child := findChild(node, word); child != nil && !help && child.Target.Type() == reflect.TypeFor[HelpCmd]() {
+				help = true
+			} else if child != nil {
 				node = child
 			} else {
 				positional++
@@ -77,14 +88,14 @@ func complete(root *kong.Node, words []string) []string {
 		return completeValue(waiting.Value, waiting.PlaceHolder, "", current)
 	}
 	if options && strings.HasPrefix(current, "-") {
-		if flag, value, hasValue := findFlag(node, current); hasValue {
+		if flag, value, hasValue := findFlag(owner(), current); hasValue {
 			if flag == nil || flag.IsBool() {
 				return nil
 			}
 			return completeValue(flag.Value, flag.PlaceHolder, current[:len(current)-len(value)], value)
 		}
 		var found []string
-		for _, flag := range visibleFlags(node) {
+		for _, flag := range visibleFlags(owner()) {
 			found = propose(found, "--"+flag.Name, flag.Help, current)
 		}
 		return found
@@ -95,7 +106,7 @@ func complete(root *kong.Node, words []string) []string {
 			found = propose(found, child.Name, child.Help, current)
 		}
 	}
-	if n := len(node.Positional); n > 0 {
+	if n := len(node.Positional); n > 0 && !help {
 		if positional >= n && node.Positional[n-1].IsCumulative() {
 			positional = n - 1
 		}

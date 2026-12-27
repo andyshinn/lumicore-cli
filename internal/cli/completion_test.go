@@ -42,6 +42,13 @@ func TestComplete(t *testing.T) {
 		"usb setup --clock":               "--clock-pin",
 		"usb flash --dir ":                ":files",
 		"completion ":                     "bash zsh fish powershell",
+		"help ":                           "state segment effect palette preset relay config device usb profile version completion",
+		"help usb s":                      "setup",
+		"help usb setup ":                 "",
+		"help completion ":                "",
+		"help usb setup --sk":             "",
+		"help --js":                       "--json",
+		"hel":                             "help",
 		"nope ":                           "state segment effect palette preset relay config device profile version completion",
 	} {
 		words := strings.Split(line, " ")
