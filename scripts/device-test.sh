@@ -4,12 +4,16 @@
 #   ../lumicore/scripts/with-board.sh scripts/device-test.sh <address>
 # With the token of the device in $LUMICORE_TOKEN it also tests what needs one. It never shows it, and
 # uses a config file of its own.
+#
+# With the serial port of the same device in $LUMICORE_PORT it tests the usb commands, which restart the
+# device. With the folder of a firmware release in $LUMICORE_TEST_RELEASE it installs that too, and keeps the settings.
 set -uo pipefail
 host=${1:?usage: scripts/device-test.sh <address>}
 lumicore=${LUMICORE_BIN:-$(dirname "$0")/../lumicore}
 token=${LUMICORE_TOKEN:-}
 declare +x token  # not for the programs that this starts
-unset LUMICORE_TOKEN LUMICORE_PROFILE LUMICORE_JSON
+port=${LUMICORE_PORT:-}
+unset LUMICORE_TOKEN LUMICORE_PROFILE LUMICORE_JSON LUMICORE_PORT LUMICORE_WIFI_PASSWORD
 tmp=$(mktemp -d) && [[ $tmp == /* && -d $tmp ]] || {
     echo "no temporary folder, and the config file of the user must not be used" >&2
     exit 1
@@ -92,5 +96,49 @@ check 0 ".id == \"$id\"" device info
 check 0 '.profiles | length == 1' profile list
 check 2 '.error.code == "confirmation_needed"' profile delete test
 check 0 '.deleted == "test"' profile delete test --yes
+
+# --- USB (C4)
+
+if [[ -n $port ]]; then
+    check 0 "[.ports[].name] | index(\"$port\")" usb list
+    check 3 '.error.code == "port_not_found"' usb token --port /dev/lumicore-no-such-port
+    check 2 '.error.code == "usage"' usb wifi --port "$port"
+    check 2 '.error.code == "usage"' usb flash --port "$port" --host "$host" --keep
+    if [[ -n ${LUMICORE_TEST_RELEASE:-} ]]; then
+        check 2 '.error.code == "confirmation_needed"' usb flash --port "$port" --dir "$LUMICORE_TEST_RELEASE" --erase
+        check 0 ".id == \"$id\" and (.erased | not)" usb flash --port "$port" --dir "$LUMICORE_TEST_RELEASE" --keep
+    fi
+
+    # The only command that shows the token, so not with check.
+    shown=$("$lumicore" usb token --port "$port" 2>"$tmp/err" </dev/null)
+    : >"$tmp/out"
+    if [[ $shown =~ ^[0-9a-f]{32}$ && ( -z $token || $shown == "$token" ) ]]; then
+        echo 'ok    0 usb token'
+    else
+        fail 'usb token does not show the right token'
+    fi
+    token=$shown  # to look for it in what follows
+
+    "$lumicore" usb log --port "$port" --reset --json >"$tmp/out" 2>"$tmp/err" </dev/null &
+    log=$!
+    sleep 5
+    kill -TERM $log
+    wait $log
+    got=$?
+    if grep -qF -f <(printf '%s\n' "$token") "$tmp/out"; then
+        : >"$tmp/out"
+        fail 'usb log shows the token'
+    elif [[ $got == 130 ]] && jq -se 'any(.[]; .line | endswith("API token: [hidden]"))' "$tmp/out" >/dev/null; then
+        echo 'ok    130 usb log'
+    else
+        fail "usb log: exit code $got"
+    fi
+
+    # Last, because it waits until the device is back in the network.
+    check 0 ".id == \"$id\" and .profile == \"usb\"" usb setup --port "$port" --skip flash,wifi --name usb
+    check 0 '.profiles[] | select(.name == "usb") | .has_token' profile list
+else
+    echo "skip  the usb commands: LUMICORE_PORT is not set"
+fi
 
 exit $failed

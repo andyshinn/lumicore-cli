@@ -92,9 +92,9 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | 0 | Done |
 | 1 | Any other error. Also: another device than the profile's answers (`wrong_device`), an answer that is not Lumicore's, a "no" to a question |
 | 2 | Wrong usage, also no host |
-| 3 | The device cannot be reached, or the port cannot be opened |
+| 3 | The device cannot be reached, or the port cannot be opened, or nothing answers on it |
 | 4 | Token missing or wrong |
-| 5 | The device refused the request |
+| 5 | The device refused the request, or could not join the Wi-Fi network |
 | 6 | The config was changed by someone else (412) |
 | 7 | The update was not confirmed or was rolled back |
 | 130 | Stopped with Ctrl-C |
@@ -246,44 +246,65 @@ pinned firmware release (FW §5.8) in wazero, a WebAssembly runtime in pure Go.
 
 `usb flash [--port P] [--version V | --dir D] [--erase | --keep]` uses `tinygo.org/x/espflasher` (BSD-3-Clause), v0.10.0.
 
-Tried on 2026-12-26 on a classic ESP32 (Dig2Go, CH340, macOS):
+Tried on 2026-12-26 and 27 on a classic ESP32 (Dig2Go, CH340, macOS):
 
 | | Result |
 |---|---|
-| Write the 1.46 MB app image | Correct; Espressif's esptool 5.7.0 confirmed it independently |
-| Time | 100 s, against 28 s for esptool at 460800 baud. The library caps this chip at 230400 baud |
+| Write bootloader, partition table, OTA data and the 1.46 MB app image | Correct; Espressif's esptool 5.7.0 confirmed the app independently |
+| Time for all parts | 71 s, against 28 s for the app alone with esptool at 460800 baud |
+| Ctrl-C after 18 s of writing, then flashing again | Works. The board also started in between, because the same release was on it before |
 | Read flash | **Not usable.** Two reads of the same data differed and gave no error. The library ignores the checksum that the chip sends. esptool failed on the same read, but reported it |
 | Cross-compile without cgo | macOS, Linux (amd64, arm64, arm) and Windows build. Only macOS was run |
 
-Not tried: ESP32-S3, erasing the chip, bootloader and partition table, Windows and Linux.
+Not tried: ESP32-S3, Windows and Linux.
 
-- The CLI never depends on reading flash.
+- The CLI never depends on reading flash. After each part it asks the chip for the MD5 of what is in the flash, and compares it with the
+  file. The library does that too, but goes on if it gets no answer.
 - All parts, offsets and flash settings come from `manifest.json`, never from constants here. Each file's SHA-256 is checked first.
-- The chip must be in the manifest, and its flash at least `min_flash_size`.
+- The chip must be in the manifest, and its flash at least `min_flash_size`. A flash of unknown size is refused. All this is checked before anything is erased.
 - The library rewrites the flash size in image headers to the detected one. The CLI passes the manifest's settings
   explicitly, so that what is written is what was released.
 - `--dir` takes a folder with the files of a release, as `scripts/release.py` makes them.
 - **Erase or keep.** Other firmware can leave a file system that Lumicore cannot use (FW §5.4). `--keep` keeps Wi-Fi, token and
-  settings. With neither, the CLI asks in a terminal and stops in a script.
-- The speed is looked at after the first version works, ideally as a change to the library.
+  settings. With neither, the CLI asks in a terminal and stops in a script. `--erase` in a script also needs `--yes`.
+- The result has the `id` of the device, which the chip knows without firmware.
+- **Speed.** At 115200 baud the chip is found in 7 s, of which 6 s are a question that a classic ESP32 does not answer. The 1.0 MB of compressed app then
+  take 60 s: 44 s on the wire, 6 s of fixed pauses, one ms for each 256 bytes, and the rest is the flash. The library caps the classic ESP32 at 230400
+  baud, because the chip loses bytes that arrive while it writes, and there is no option for that. Starting at 460800 baud, which would go around the cap,
+  does not work: the chip does not answer. So only a change to the library can help, an option for the cap.
 
 ### 7.2 Ports
 
-- With one candidate port, `--port` or `LUMICORE_PORT` is not needed. With several, the CLI lists them and stops.
-- Without cgo, macOS gives port names but no USB vendor IDs. The list there goes by name (`usbserial`, `usbmodem`, `wchusbserial`).
-- S3 boards with only native USB disappear and return on a reset. The CLI waits for them. (unverified)
-- On Linux, a permission error names the `dialout` or `uucp` group.
+- With one candidate port, `--port` or `LUMICORE_PORT` is not needed. With several, the CLI lists them and stops with exit code 2.
+- `--host`, `--profile` and `--token-file` are errors with `usb` commands, because the board on the port can be another device. The env variables
+  for these are ignored.
+- Without cgo, macOS gives port names but no USB vendor IDs. The list there goes by name (`usbserial`, `usbmodem`, `wchusbserial`, `SLAB_USBtoUART`).
+- Opening a port does not reset the board. For that both control lines are turned off in one step. (pyserial does it one after the other, and resets it.)
+- S3 boards with only native USB disappear and return on a reset. The CLI waits up to 10 s for them. On macOS it cannot tell such a port from a USB chip, so
+  for `usbmodem` ports the library tries both ways to reset. (unverified)
+- On Linux, a permission error names the `dialout` or `uucp` group. (unverified)
 
 ### 7.3 Wi-Fi and token
 
 - `usb wifi [--ssid S]` joins through Improv: scan, choose, connect, and print the address. The password is asked for, or comes from
-  `LUMICORE_WIFI_PASSWORD` or stdin. It has no flag, and is never logged or stored.
-- `usb token` prints the token. It resets the board and reads the line `API token: ` (FW §6), or with `--no-reset` waits for a long
+  `LUMICORE_WIFI_PASSWORD` or stdin. It has no flag, and is never logged or stored. For a network without a password a script sends an
+  empty line; no line at all is an error.
+- If nothing answers, the board is reset once. Firmware that has Improv but is not Lumicore is refused.
+- With a wrong password the device keeps the network that it had. In a terminal the CLI asks again, three times in all.
+- `usb token` prints the token. It resets the board and reads the line `API token: ` (FW §6), or with `--no-reset` waits a minute for a long
   press of the button. The token is the only thing on stdout.
-- `usb log` shows the serial log, with the token hidden unless `--show-token` is given.
+- `usb log` shows the serial log, with the token hidden unless `--show-token` is given. `--reset` shows it from the start. The first line is left out
+  if its start is missing, because it could be the end of a token. Also hidden is any other hex number of 24 digits or more, in case the
+  text before the token is damaged.
 - **`usb setup`** does all of it: flash, Wi-Fi, token, a profile with host, `id` and token, and the LEDs. Each step can be
-  skipped, and a failure says which command goes on from there.
-  - **LEDs:** pixel type, data pin, LED count and colour order, with the device's current values as defaults. They are sent as in
+  left out with `--skip flash,wifi,profile`, and a failure says which command goes on from there.
+  - What can be asked before the work starts is asked then: the name of the profile, and erase or keep. In a script everything that is missing is
+    an error before the board is touched.
+  - After flashing it does not reset the board, because the first start makes the file system. It takes the token from the
+    line that comes 10 s after the start.
+  - The `id` from the chip must be the one at the new address before that gets the token.
+  - As with `profile add`, the new profile is not made the default.
+  - **LEDs (not built yet, needs C3):** pixel type, data pin, LED count and colour order, with the device's current values as defaults. They are sent as in
     §5.3, followed by a restart. The device checks the pins, and its error leads back to the question.
   - Without a terminal the values come from `--pixel-type`, `--data-pin`, `--led-count` and `--color-order`. What is not given stays
     as it is.
@@ -303,6 +324,7 @@ internal/release/    firmware releases: download, checksums, cache
 internal/discover/   mDNS
 internal/serial/     ports, Improv, token line
 internal/flash/      wrapper around espflasher
+internal/usbtest/    fake board on a serial port for tests
 ```
 
 - `internal/cli` contains no HTTP or serial code; the other packages print nothing.
@@ -315,6 +337,7 @@ internal/flash/      wrapper around espflasher
 - `LUMICORE_TEST_HOST=<address> go test ./internal/apitest` sends the same requests to a real device, to check that the fake one still behaves like it.
 - Golden files for help, text and JSON output of each command.
 - Improv and the token line are tested on recorded bytes, with a made-up token.
+- `internal/usbtest` is a board on a port that takes the place of the library's loader and port, so the `usb` commands run in tests without one.
 - `scripts/device-test.sh` runs the built binary against a real board. It restores state and config afterwards. It uses the
   firmware's `scripts/with-board.sh`, because other threads share the board.
 - CI runs the tests on macOS, Linux and Windows.
