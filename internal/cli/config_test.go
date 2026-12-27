@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -311,6 +313,46 @@ func TestConfigSaveWithoutETag(t *testing.T) {
 	}
 }
 
+// The text of the user stays complete if there is no room for a new one.
+func TestEditorFileIsReplacedAtOnce(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("a folder cannot be made read-only here")
+	}
+	folder := t.TempDir()
+	file := editorFile{filepath.Join(folder, "config.json")}
+	if err := os.WriteFile(file.path, []byte("work"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(folder, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
+	if err := file.write("x", []byte("new")); err == nil {
+		t.Error("it was written in place")
+	}
+	if text, err := os.ReadFile(file.path); string(text) != "work" {
+		t.Errorf("got %q, %v", text, err)
+	}
+}
+
+func TestWindowsEditor(t *testing.T) {
+	exists := func(name string) bool { return name == `C:\Program Files\Ed\ed.exe` }
+	for command, want := range map[string][]string{
+		"":                              {"notepad"},
+		`""`:                            {"notepad"},
+		"code --wait":                   {"code", "--wait"},
+		" code\t --wait ":               {"code", "--wait"},
+		`C:\Program Files\Ed\ed.exe`:    {`C:\Program Files\Ed\ed.exe`},
+		`"C:\Program Files\Ed\ed.exe"`:  {`C:\Program Files\Ed\ed.exe`},
+		`"C:\Program Files\x\x.exe" -w`: {`C:\Program Files\x\x.exe`, "-w"},
+		`x.exe --dir="C:\a b\" "" -n`:   {"x.exe", `--dir=C:\a b\`, "", "-n"},
+	} {
+		if got := windowsEditor(command, exists); !slices.Equal(got, want) {
+			t.Errorf("%s: got %q, want %q", command, got, want)
+		}
+	}
+}
+
 func TestConfigEditNeeds(t *testing.T) {
 	d := apitest.New(t)
 	tokenSession(t, d).fails(output.ExitUsage, "usage", "config", "edit") // no terminal, and JSON
@@ -328,6 +370,7 @@ func TestRunEditor(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a b.json")
 	for _, name := range []string{"EDITOR", "VISUAL"} {
 		s := newSession(t)
+		s.env["VISUAL"] = " \t"
 		s.env["EDITOR"] = "false"
 		s.env[name] = "printf '%s' '" + name + " x' >"
 		env := s.streams(&bytes.Buffer{}, &bytes.Buffer{})

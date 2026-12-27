@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -120,8 +121,12 @@ func newEditorFile() (editorFile, error) {
 	return editorFile{file.Name()}, file.Close()
 }
 
+// write replaces the file only when the new one is complete: it can be all that is left of the user's work.
 func (f editorFile) write(comment string, text []byte) error {
-	return os.WriteFile(f.path, append([]byte("// "+output.Escape(comment)+"\n"), text...), 0o600)
+	return replaceFile(f.path, func(w io.Writer) error {
+		_, err := w.Write(append([]byte("// "+output.Escape(comment)+"\n"), text...))
+		return err
+	})
 }
 
 func (f editorFile) read() ([]byte, error) {
@@ -143,19 +148,16 @@ func (f editorFile) keep(err error) error {
 // runEditor opens the editor of the user and waits until it ends. It draws on stderr, because stdout is for
 // the result.
 func runEditor(env Env, path string) error {
-	editor := env.Getenv("VISUAL")
+	editor := strings.TrimSpace(env.Getenv("VISUAL"))
 	if editor == "" {
-		editor = env.Getenv("EDITOR")
+		editor = strings.TrimSpace(env.Getenv("EDITOR"))
 	}
 	var command *exec.Cmd
 	if runtime.GOOS == "windows" {
-		if editor == "" {
-			editor = "notepad"
-		}
-		words := []string{editor}
-		if _, err := exec.LookPath(editor); err != nil { // not a path with spaces, but options
-			words = strings.Fields(editor)
-		}
+		words := windowsEditor(editor, func(name string) bool {
+			_, err := exec.LookPath(name)
+			return err == nil
+		})
 		command = exec.Command(words[0], append(words[1:], path)...)
 	} else {
 		if editor == "" {
@@ -169,4 +171,34 @@ func runEditor(env Env, path string) error {
 		return &output.Error{Exit: output.ExitError, Code: "editor_failed", Message: "the editor failed: " + err.Error()}
 	}
 	return nil
+}
+
+// windowsEditor splits a command at its spaces, except within double quotes. A backslash is part of a path. A
+// program can also be there without quotes. The result is never empty.
+func windowsEditor(command string, exists func(string) bool) []string {
+	if command != "" && exists(command) {
+		return []string{command}
+	}
+	var words []string
+	word, quoted, started := "", false, false
+	for _, r := range command {
+		switch {
+		case r == '"':
+			quoted, started = !quoted, true
+		case (r == ' ' || r == '\t') && !quoted:
+			if started {
+				words = append(words, word)
+			}
+			word, started = "", false
+		default:
+			word, started = word+string(r), true
+		}
+	}
+	if started {
+		words = append(words, word)
+	}
+	if len(words) == 0 || words[0] == "" {
+		return []string{"notepad"}
+	}
+	return words
 }
