@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Token is the token of each new Device. It is made up.
@@ -41,11 +42,20 @@ type Device struct {
 	Info  Info
 	State State
 
-	// C1: effects, segments, palettes, presets, relays
-
-	// C2: live scripts
+	// C1 and C2: effects, segments, palettes, presets, relays
+	Effects  []Effect
+	Segment  Segment
+	Live     *Live            // the live script of the segment. nil: none
+	Now      func() time.Time // for the end of a live script
+	Palettes []Palette
+	Presets  []Preset
+	Relays   []Relay
 
 	// C3: config, restart, update
+	Config Config
+	// NewFirmware is what firmware from POST /ota does after its start.
+	NewFirmware Firmware
+	power       power
 }
 
 // Request is one that the device got.
@@ -67,6 +77,14 @@ func New(t testing.TB) *Device {
 	d.routes = append(d.routes, infoRoutes()...)
 
 	d.routes = append(d.routes, stateRoutes()...)
+
+	d.Config = newConfig()
+	d.power = newPower(d)
+	d.routes = append(d.routes, configRoutes()...)
+	d.routes = append(d.routes, updateRoutes()...)
+	d.Effects, d.Now, d.Palettes, d.Relays = newEffects(), time.Now, newPalettes(), newRelays()
+	d.Segment = newSegment(d.Effects[0])
+	d.routes = slices.Concat(d.routes, effectRoutes(), segmentRoutes(), paletteRoutes(), presetRoutes(), relayRoutes())
 
 	d.server = httptest.NewServer(http.HandlerFunc(d.serve))
 	t.Cleanup(d.server.Close)
@@ -148,7 +166,8 @@ func Answer(status int, header http.Header, body string) Fault {
 	}
 }
 
-// A route is one method of one path. The path can end in "/*", which matches the rest of it.
+// A route is one method of one path. The path can have one "*", which matches any text. The first path
+// that matches counts, with all its methods. So "/effects/*/source" comes before "/effects/*".
 type route struct {
 	method, path string
 	auth         bool
@@ -199,6 +218,9 @@ func (d *Device) serve(w http.ResponseWriter, in *http.Request) {
 			return
 		}
 	}
+	if d.off() {
+		panic(http.ErrAbortHandler)
+	}
 	if !strings.HasPrefix(path, basePath+"/") {
 		write(w, failure(http.StatusNotFound, "not_found", "no such resource"))
 		return
@@ -207,9 +229,13 @@ func (d *Device) serve(w http.ResponseWriter, in *http.Request) {
 }
 
 func (d *Device) answer(r Request, chunked bool) response {
+	var found string
 	var allowed []string
 	for _, route := range d.routes {
-		if !route.matches(r.Path) {
+		if found == "" && route.matches(r.Path) {
+			found = route.path
+		}
+		if found == "" || route.path != found {
 			continue
 		}
 		if route.method != r.Method {
@@ -241,8 +267,8 @@ func (d *Device) answer(r Request, chunked bool) response {
 }
 
 func (r route) matches(path string) bool {
-	if prefix, found := strings.CutSuffix(r.path, "*"); found {
-		return strings.HasPrefix(path, prefix)
+	if before, after, found := strings.Cut(r.path, "*"); found {
+		return len(path) >= len(before)+len(after) && strings.HasPrefix(path, before) && strings.HasSuffix(path, after)
 	}
 	return path == r.path
 }

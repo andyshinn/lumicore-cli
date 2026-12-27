@@ -86,7 +86,7 @@ func run(ctx context.Context, args []string, env Env, out *output.Output) error 
 	if err := checkBuilt(command.Selected()); err != nil {
 		return err
 	}
-	return command.Run(&App{Ctx: ctx, Out: out, Globals: &g.Globals, env: env})
+	return command.Run(newApp(ctx, out, &g.Globals, env))
 }
 
 // wantsJSON looks for --json before the arguments are parsed, because errors in them are JSON too.

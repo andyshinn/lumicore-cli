@@ -1,0 +1,9 @@
+$ lumicore relay set 1 off
+Fan: on, soon off
+$ lumicore relay set 1 off --json
+{
+  "name": "Fan",
+  "mode": "manual",
+  "on": true,
+  "target": false
+}

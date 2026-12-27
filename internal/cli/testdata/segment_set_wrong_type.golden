@@ -1,0 +1,8 @@
+$ lumicore segment set 0 -p cooling=hot
+--- stderr
+error: params.cooling: must be an integer
+--- exit code 2
+$ lumicore segment set 0 -p cooling=hot --json
+--- stderr
+{"error":{"code":"invalid_type","message":"must be an integer","key":"params.cooling"}}
+--- exit code 2

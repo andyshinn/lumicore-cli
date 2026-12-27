@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"net/http"
 )
 
 // ErrNoToken means that a request needs the token and the client has none. Nothing was sent.
@@ -22,6 +23,11 @@ func (e *Error) Error() string {
 		return fmt.Sprintf("%s: %s", *e.Key, e.Message)
 	}
 	return e.Message
+}
+
+// InBody tells whether something in the body was wrong, so that another one could be accepted.
+func (e *Error) InBody() bool {
+	return e.Status == http.StatusBadRequest || e.Status == http.StatusRequestEntityTooLarge
 }
 
 // NetworkError means that there was no complete answer.

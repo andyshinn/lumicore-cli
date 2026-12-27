@@ -1,0 +1,35 @@
+$ lumicore config set led_count=30 --restart
+Saved. The device has restarted and uses the config
+--- stderr
+Waiting for the restart
+$ lumicore config set led_count=30 --restart --json
+{
+  "config": {
+    "device_name": "Lumicore",
+    "hostname": "lumicore",
+    "mdns_enabled": true,
+    "pixel_type": "ws2812",
+    "color_order": "grb",
+    "white_position": "auto",
+    "data_pin": 16,
+    "clock_pin": -1,
+    "led_count": 30,
+    "button_pin": 0,
+    "current_limit_ma": 400,
+    "channel_ma": 20,
+    "brightness_factor": 100,
+    "relays": [
+      {
+        "name": "Strip power",
+        "pin": 12,
+        "mode": "light",
+        "active_low": false,
+        "open_drain": false,
+        "min_interval_ms": 1000,
+        "settle_ms": 50,
+        "off_delay_ms": 1000
+      }
+    ]
+  },
+  "restart_required": false
+}

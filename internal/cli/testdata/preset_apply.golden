@@ -1,0 +1,25 @@
+$ lumicore preset apply Movie night --transition-ms 0
+Effect  comets
+
+Parameter  Value
+count      5
+size       2
+bounce     false
+reverse    false
+palette    neon
+$ lumicore preset apply Movie night --transition-ms 0 --json
+{
+  "segments": [
+    {
+      "effect": "comets",
+      "params": {
+        "count": 5,
+        "size": 2,
+        "bounce": false,
+        "reverse": false,
+        "palette": "neon"
+      },
+      "error": null
+    }
+  ]
+}

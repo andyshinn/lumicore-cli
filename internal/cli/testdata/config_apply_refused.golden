@@ -1,0 +1,10 @@
+$ lumicore config apply -
+--- stderr
+white_position: "auto" -> (none)
+relays[0].pin: 13 -> 6
+error: relays[0].pin: this value cannot work on this device
+--- exit code 5
+$ lumicore config apply - --json
+--- stderr
+{"error":{"code":"invalid_value","message":"this value cannot work on this device","key":"relays[0].pin"}}
+--- exit code 5

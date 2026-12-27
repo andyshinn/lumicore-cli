@@ -6,10 +6,13 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/andyshinn/lumicore-cli/internal/api"
+	"github.com/andyshinn/lumicore-cli/internal/discover"
 	"github.com/andyshinn/lumicore-cli/internal/output"
 	"github.com/andyshinn/lumicore-cli/internal/profile"
+	"github.com/andyshinn/lumicore-cli/internal/release"
 )
 
 // Env is what the program gets from the system. Tests make their own.
@@ -18,6 +21,14 @@ type Env struct {
 	Getenv  func(string) string
 	Version string
 	USB     USB
+
+	// For tests. nil: the real ones.
+	Clock    *Clock
+	Releases *release.Source
+	Edit     func(env Env, path string) error
+	OS       string // as runtime.GOOS
+	// Browse is discover.Browse.
+	Browse func(ctx context.Context, window time.Duration, log discover.Log) ([]discover.Device, error)
 }
 
 // App is what each command's Run gets.
@@ -28,7 +39,19 @@ type App struct {
 	Out *output.Output
 
 	env      Env
+	clock    Clock
 	profiles *profile.File
+}
+
+func newApp(ctx context.Context, out *output.Output, globals *Globals, env Env) *App {
+	app := &App{Ctx: ctx, Out: out, Globals: globals, env: env, clock: realClock()}
+	if env.Clock != nil {
+		app.clock = *env.Clock
+	}
+	if env.Edit == nil {
+		app.env.Edit = runEditor
+	}
+	return app
 }
 
 // Client returns a client for the device that the user chose, with its token if there is one.
@@ -41,13 +64,17 @@ func (a *App) Client() (*api.Client, error) {
 }
 
 // TokenClient is Client for commands that need the token. Without one it fails before anything is
-// sent, so call it first.
+// sent, so call it first. All requests of the command with the token go to the device that answers first.
 func (a *App) TokenClient() (*api.Client, error) {
 	client, err := a.Client()
-	if err == nil && !client.HasToken() {
+	if err != nil {
+		return nil, err
+	}
+	if !client.HasToken() {
 		return nil, api.ErrNoToken
 	}
-	return client, err
+	client.KeepDevice()
+	return client, nil
 }
 
 // Confirm asks before something is deleted or replaced, unless --yes was given.
@@ -60,6 +87,7 @@ func (a *App) connect(target profile.Target) *api.Client {
 		Token:     target.Token,
 		ExpectID:  target.ID,
 		UserAgent: "lumicore-cli/" + a.env.Version,
+		Wait:      a.clock.Wait,
 	}
 	if a.Debug {
 		options.Log = a.Out.Debug

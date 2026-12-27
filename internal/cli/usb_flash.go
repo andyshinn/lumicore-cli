@@ -80,7 +80,7 @@ func (c *USBFlashCmd) Run(app *App) error {
 	if err != nil {
 		return err
 	}
-	result, err := install(app, port, release, erase)
+	result, err := flashBoard(app, port, release, erase)
 	if err != nil {
 		return err
 	}
@@ -92,8 +92,8 @@ func (c *USBFlashCmd) Run(app *App) error {
 	})
 }
 
-// install writes a release to the board and starts it.
-func install(app *App, port string, release flash.Release, erase bool) (*flashResult, error) {
+// flashBoard writes a release to the board and starts it.
+func flashBoard(app *App, port string, release flash.Release, erase bool) (*flashResult, error) {
 	app.Out.Note("Connecting to the board")
 	chip, err := flash.Open(app.Ctx, app.env.USB.Flash, port, app.flashLog())
 	if err != nil {

@@ -113,6 +113,40 @@ func TestChangedIDGetsNoToken(t *testing.T) {
 	}
 }
 
+func TestKeepDevice(t *testing.T) {
+	for _, first := range []api.Request{{Method: "GET", Path: "/state"}, {Method: "GET", Path: "/info"}, {Method: "GET", Path: "/auth", Auth: true}} {
+		d := apitest.New(t)
+		c := client(d, api.Options{Token: apitest.Token})
+		c.KeepDevice()
+		if _, err := c.Do(t.Context(), first); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.CheckToken(t.Context()); err != nil {
+			t.Error(err)
+		}
+		if n := strings.Count(strings.Join(paths(d), " "), "/info"); first.Path == "/info" && n != 2 {
+			t.Errorf("%d times /info", n)
+		}
+		before := len(d.Requests())
+		d.Update(func(d *apitest.Device) { d.Info.ID = "ffffffffffff" })
+		var wrong *api.WrongDeviceError
+		if err := c.CheckToken(t.Context()); !errors.As(err, &wrong) {
+			t.Errorf("after %s: got %v", first.Path, err)
+		}
+		if _, err := c.Config(t.Context()); !errors.As(err, &wrong) {
+			t.Errorf("after %s: the config of another device: %v", first.Path, err)
+		}
+		if _, err := c.State(t.Context()); err != nil { // light control does not mind
+			t.Error(err)
+		}
+		for _, r := range d.Requests()[before:] {
+			if r.Header.Get("Authorization") != "" {
+				t.Error("another device got the token")
+			}
+		}
+	}
+}
+
 // The device that told its id closes the connection, and another one gets the next.
 func TestTokenStaysOnTheCheckedConnection(t *testing.T) {
 	const info = `"version":"1","firmware":{"build":"b","slot":"s","confirmed":true},"chip":{"model":"m","cores":2},"flash_size":1,` +
@@ -156,6 +190,39 @@ func TestTokenStaysOnTheCheckedConnection(t *testing.T) {
 	}
 	if got, want := paths(d), []string{"GET /info", "GET /auth", "GET /info", "GET /auth"}; !slices.Equal(got, want) {
 		t.Errorf("requests %v, want %v", got, want)
+	}
+}
+
+// A .local name can have several addresses, and move to another device while its address is remembered.
+func TestLocalNameGetsTheTokenOnlyAfterTheCheck(t *testing.T) {
+	for name, use := range map[string]func(*testing.T){"system": api.LocalName, "mDNS": api.LocalNameFromNetwork} {
+		t.Run(name, func(t *testing.T) {
+			use(t)
+			d := apitest.New(t)
+			host := strings.Replace(d.Host(), "127.0.0.1", "lumicore.local", 1)
+			c := api.New(host, api.Options{Token: apitest.Token, ExpectID: d.Info.ID})
+			if err := c.CheckToken(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+
+			// The change can have been made when the connection breaks, so it is sent once.
+			d.Next(apitest.Pass, apitest.Drop)
+			_, err := c.Do(t.Context(), api.Request{Method: http.MethodPut, Path: "/x", Body: []byte("x"), Auth: true})
+			var network *api.NetworkError
+			if !errors.As(err, &network) || !network.Unsure {
+				t.Errorf("got %v", err)
+			}
+
+			d.Update(func(d *apitest.Device) { d.Info.ID = "ffffffffffff" })
+			var wrong *api.WrongDeviceError
+			if err := c.CheckToken(t.Context()); !errors.As(err, &wrong) {
+				t.Errorf("got %v", err)
+			}
+			want := []string{"GET /info", "GET /auth", "GET /info", "PUT /x", "GET /info"}
+			if got := paths(d); !slices.Equal(got, want) {
+				t.Errorf("requests %v, want %v", got, want)
+			}
+		})
 	}
 }
 
@@ -270,6 +337,18 @@ func TestBusyIsTriedAgain(t *testing.T) {
 	var refused *api.Error
 	if !errors.As(err, &refused) || refused.Code != "busy" {
 		t.Errorf("got %v", err)
+	}
+}
+
+func TestOnceIsNotTriedAgain(t *testing.T) {
+	d := apitest.New(t)
+	for _, fault := range []apitest.Fault{apitest.Busy, apitest.Drop} {
+		before := len(d.Requests())
+		d.Next(fault)
+		_, err := client(d, api.Options{}).Do(t.Context(), api.Request{Method: http.MethodGet, Path: "/state", Once: true})
+		if n := len(d.Requests()) - before; err == nil || n != 1 {
+			t.Errorf("%d requests, %v", n, err)
+		}
 	}
 }
 

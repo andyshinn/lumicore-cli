@@ -1,0 +1,23 @@
+Usage: lumicore config apply <file> [flags]
+
+Replace the config by a file.
+
+It shows the differences to the config of the device before it sends the file.
+The device checks the values only then, so --dry-run does not find a wrong one.
+
+Arguments:
+  <file>    A whole config, as from: lumicore config get --json. - for stdin.
+
+Flags:
+  -h, --help               Show context-sensitive help.
+      --host=ADDRESS       Address of the device ($LUMICORE_HOST).
+      --profile=NAME       Use the device of this profile ($LUMICORE_PROFILE).
+      --token-file=PATH    Read the token of the device from this file, - for
+                           stdin (or $LUMICORE_TOKEN).
+      --json               Write JSON ($LUMICORE_JSON=1).
+      --yes                Do not ask before deleting or replacing something.
+      --debug              Show the requests on stderr, without the token.
+
+      --dry-run            Only show the differences.
+      --restart            Restart the device if the change needs that, and wait
+                           for it.

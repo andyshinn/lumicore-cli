@@ -1,0 +1,78 @@
+$ lumicore palette list
+Palette  Name         Stops  Origin
+heat     Heat         4      built in
+neon     Neon         5      built in
+dusk     Dusk & Dawn  2      user
+$ lumicore palette list --json
+{
+  "palettes": [
+    {
+      "slug": "heat",
+      "builtin": true,
+      "hash": "dace90d4fa99c9c1adab0ef583aa6447755c807c64f38ec988e3c060dface26e",
+      "name": "Heat",
+      "stops": [
+        {
+          "at": 0,
+          "color": "#000000"
+        },
+        {
+          "at": 85,
+          "color": "#ff0000"
+        },
+        {
+          "at": 170,
+          "color": "#ffff00"
+        },
+        {
+          "at": 255,
+          "color": "#ffffff"
+        }
+      ]
+    },
+    {
+      "slug": "neon",
+      "builtin": true,
+      "hash": "f9e7511e03b00005f670c27634d8b65b4b08dbfb2ea4db337bcc8e01ee3d9fbf",
+      "name": "Neon",
+      "stops": [
+        {
+          "at": 0,
+          "color": "#ff006e"
+        },
+        {
+          "at": 70,
+          "color": "#9600ff"
+        },
+        {
+          "at": 140,
+          "color": "#005aff"
+        },
+        {
+          "at": 195,
+          "color": "#00ffc8"
+        },
+        {
+          "at": 255,
+          "color": "#ff006e"
+        }
+      ]
+    },
+    {
+      "slug": "dusk",
+      "builtin": false,
+      "hash": "c47706802f08b771a74869d55f51859026309c055d9968e4cf48ea05d6e9791c",
+      "name": "Dusk & Dawn",
+      "stops": [
+        {
+          "at": 0,
+          "color": "#1e005a"
+        },
+        {
+          "at": 255,
+          "color": "#ff9628"
+        }
+      ]
+    }
+  ]
+}

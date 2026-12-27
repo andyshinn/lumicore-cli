@@ -1,0 +1,8 @@
+$ lumicore relay set 0 off
+--- stderr
+error: on: this relay follows the light and cannot be switched
+--- exit code 5
+$ lumicore relay set 0 off --json
+--- stderr
+{"error":{"code":"follows_light","message":"this relay follows the light and cannot be switched","key":"on"}}
+--- exit code 5

@@ -71,6 +71,26 @@ func (o *Output) Event(value any, text func(*Text)) error {
 	return o.write(line)
 }
 
+// File writes a text file of the device to stdout: value with --json, otherwise the file itself, byte for
+// byte. Only in a terminal its control characters are escaped, except line ends and tabs.
+func (o *Output) File(value any, content []byte) error {
+	switch {
+	case o.json:
+		return o.Result(value, nil)
+	case !o.s.OutTerminal:
+		return o.write(content)
+	}
+	lines := strings.Split(strings.ReplaceAll(string(content), "\r\n", "\n"), "\n")
+	for i, line := range lines {
+		cells := strings.Split(line, "\t")
+		for j := range cells {
+			cells[j] = Escape(cells[j])
+		}
+		lines[i] = strings.Join(cells, "\t")
+	}
+	return o.write([]byte(strings.Join(lines, "\n")))
+}
+
 // encode returns one line with its end. Raw JSON keeps its numbers and the order of its fields.
 func encode(value any) ([]byte, error) {
 	var out bytes.Buffer
@@ -133,10 +153,14 @@ func (o *Output) Fail(e *Error) {
 		return
 	}
 	message := e.Message
-	if e.Key != nil {
-		message = *e.Key + ": " + message
+	if e.Located {
+		o.errLine(Escape(message))
+	} else {
+		if e.Key != nil {
+			message = *e.Key + ": " + message
+		}
+		o.errLine(style(o.errColor(), red, "error:") + " " + Escape(message))
 	}
-	o.errLine(style(o.errColor(), red, "error:") + " " + Escape(message))
 	if e.Hint != "" {
 		o.errLine(Escape(e.Hint))
 	}

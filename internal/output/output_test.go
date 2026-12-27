@@ -218,3 +218,31 @@ func TestProgress(t *testing.T) {
 		t.Errorf("with NO_COLOR: %q", b.err.String())
 	}
 }
+
+func TestLocatedError(t *testing.T) {
+	var b buffers
+	key := "a.default"
+	New(terminal(&b, ""), false).Fail(&Error{Message: "dir/x.lua:4: a.default: \x1b no", Key: &key, Line: 4, Located: true})
+	if want := `dir/x.lua:4: a.default: \x1b no` + "\n"; b.err.String() != want {
+		t.Errorf("got %q, want %q", b.err.String(), want)
+	}
+}
+
+func TestFile(t *testing.T) {
+	content := "a\tb\r\n\x1b[31m\xff\n"
+	for name, test := range map[string]struct {
+		terminal, json bool
+		want           string
+	}{
+		"pipe":     {want: content},
+		"terminal": {terminal: true, want: "a\tb\n" + `\x1b[31m` + "\ufffd\n"},
+		"json":     {json: true, want: "{\n  \"a\": 1\n}\n"},
+	} {
+		var b buffers
+		streams := pipe(&b)
+		streams.OutTerminal = test.terminal
+		if err := New(streams, test.json).File(map[string]int{"a": 1}, []byte(content)); err != nil || b.out.String() != test.want {
+			t.Errorf("%s: got %q, %v, want %q", name, b.out.String(), err, test.want)
+		}
+	}
+}

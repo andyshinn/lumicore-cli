@@ -1,0 +1,9 @@
+$ lumicore effect pull nope
+--- stderr
+error: there is no effect nope
+See: lumicore effect list
+--- exit code 5
+$ lumicore effect pull nope --json
+--- stderr
+{"error":{"code":"not_found","message":"there is no effect nope"}}
+--- exit code 5

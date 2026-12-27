@@ -1,0 +1,44 @@
+$ lumicore device discover
+NAME        ID            ADDRESS          HOST            VERSION
+Lumicore    0102a3040abc  192.0.2.10       lumicore.local  0.1.0
+Lumicore    0102a3040def  192.0.2.11       lumicore.local  0.1.0
+Shelf v1.2  0102a3040fff  192.0.2.12:8080  lumicore.local  0.1.0
+
+To store one as a profile:
+  lumicore profile add lumicore-0abc --host 192.0.2.10
+  lumicore profile add lumicore-0def --host 192.0.2.11
+  lumicore profile add shelf-v1-2 --host 192.0.2.12:8080
+--- stderr
+Looking for devices...
+$ lumicore device discover --json
+{
+  "devices": [
+    {
+      "id": "0102a3040abc",
+      "name": "Lumicore",
+      "host": "lumicore.local",
+      "address": "192.0.2.10",
+      "port": 80,
+      "version": "0.1.0",
+      "api": "/api/v1"
+    },
+    {
+      "id": "0102a3040def",
+      "name": "Lumicore",
+      "host": "lumicore.local",
+      "address": "192.0.2.11",
+      "port": 80,
+      "version": "0.1.0",
+      "api": "/api/v1"
+    },
+    {
+      "id": "0102a3040fff",
+      "name": "Shelf v1.2",
+      "host": "lumicore.local",
+      "address": "192.0.2.12",
+      "port": 8080,
+      "version": "0.1.0",
+      "api": "/api/v1"
+    }
+  ]
+}

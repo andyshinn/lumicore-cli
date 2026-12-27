@@ -140,7 +140,7 @@ func (s *setup) work() (*setupResult, error) {
 	started := false                                  // by the loader, just now
 	switch {
 	case !s.skips(stepFlash):
-		installed, err := install(s.app, s.port, s.release, s.erase)
+		installed, err := flashBoard(s.app, s.port, s.release, s.erase)
 		if err != nil {
 			return nil, err
 		}

@@ -5,14 +5,18 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andyshinn/lumicore-cli/internal/apitest"
+	"github.com/andyshinn/lumicore-cli/internal/discover"
 	"github.com/andyshinn/lumicore-cli/internal/output"
+	"github.com/andyshinn/lumicore-cli/internal/release"
 )
 
 var update = flag.Bool("update", false, "write the golden files")
@@ -27,6 +31,12 @@ type session struct {
 	input    string // stdin of the next command
 	secret   string // what is typed for a hidden question
 	usb      USB    // from board()
+
+	clock     *Clock // of the device, so that nothing waits for real. nil: the real one
+	releases  *release.Source
+	edit      func(text string) string // what the user does in the editor
+	devices   []discover.Device        // what is in the network
+	browseErr error
 }
 
 func newSession(t *testing.T) *session {
@@ -40,7 +50,21 @@ func on(t *testing.T, d *apitest.Device) *session {
 	t.Helper()
 	s := newSession(t)
 	s.env["LUMICORE_HOST"] = d.Host()
+	s.clock = clockOf(d)
 	return s
+}
+
+// clockOf is a clock that moves that of the device.
+func clockOf(d *apitest.Device) *Clock {
+	now := time.Now()
+	return &Clock{
+		Now: func() time.Time { return now },
+		Wait: func(ctx context.Context, pause time.Duration) error {
+			now = now.Add(pause)
+			d.Advance(pause)
+			return ctx.Err()
+		},
+	}
 }
 
 func (s *session) configFile() string { return filepath.Join(s.folder, "lumicore", "config.toml") }
@@ -64,6 +88,21 @@ func (s *session) readConfig() string {
 	return string(text)
 }
 
+// at lets a fault answer the first request for a path, and nothing before it.
+func at(d *apitest.Device, method, path string, fault apitest.Fault) {
+	d.Update(func(d *apitest.Device) { d.ClearFaults() })
+	done := false
+	for range 20 {
+		d.Next(func(w http.ResponseWriter, r apitest.Request) bool {
+			if done || r.Method != method || r.Path != path {
+				return false
+			}
+			done = true
+			return fault(w, r)
+		})
+	}
+}
+
 type result struct {
 	exit     int
 	out, err string
@@ -74,6 +113,18 @@ func (s *session) streams(out, err *bytes.Buffer) Env {
 		Version: "1.2.3",
 		Getenv:  func(name string) string { return s.env[name] },
 		USB:     s.usb,
+		Clock:   s.clock, Releases: s.releases,
+		Edit: func(_ Env, path string) error {
+			text, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(path, []byte(s.edit(string(text))), 0o600)
+		},
+		OS: "darwin", // for the golden files, on each system
+		Browse: func(context.Context, time.Duration, discover.Log) ([]discover.Device, error) {
+			return s.devices, s.browseErr
+		},
 		Streams: output.Streams{
 			In: strings.NewReader(s.input), Out: out, Err: err,
 			InTerminal: s.terminal, OutTerminal: s.terminal, ErrTerminal: s.terminal, NoColor: true,

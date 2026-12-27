@@ -1,0 +1,11 @@
+$ lumicore device update --version v0.2.0
+--- stderr
+192.0.2.10:8080 runs 0.1.0, build d6d4d7dad61c925c in ota_0. Sending build 00112233aabbccdd, 19 KB
+Installed. Waiting for the restart
+The new firmware runs. The device keeps it once it has been reachable for 30 seconds
+error: rolled back: the new firmware did not work, and the device runs its previous one again, build d6d4d7dad61c925c
+--- exit code 7
+$ lumicore device update --version v0.2.0 --json
+--- stderr
+{"error":{"code":"rolled_back","message":"rolled back: the new firmware did not work, and the device runs its previous one again, build d6d4d7dad61c925c"}}
+--- exit code 7

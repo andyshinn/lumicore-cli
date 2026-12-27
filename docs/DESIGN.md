@@ -1,7 +1,7 @@
 # Lumicore CLI — Design
 
 **First written:** 2026-12-27
-**Status:** C0 is done (2026-12-27).
+**Status:** C0, C1, C2, C3 and C5 are done (2026-12-27).
 **Goal:** One binary, `lumicore`, to flash, set up, control and update a Lumicore LED controller and to develop
 effects for it, for people, scripts and agents.
 
@@ -45,18 +45,18 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 |---|---|
 | `state get` | Power, brightness, target FPS, transitions |
 | `state set [--power on\|off] [--brightness 0-255\|N%] [--fps N] [--switch-ms N] [--value-ms N] [--interrupt X] [--dither X] [--transition-ms N]` | Changes only what is given, in one request |
-| `segment get <n>`, `segment set <n> [--effect S] [-p key=value]... [--reset]` | Effect and its parameters. `--reset` goes back to the defaults first |
+| `segment get <n>`, `segment set <n> [--effect S] [-p key=value]... [--reset] [--transition-ms N]` | Effect and its parameters. `--reset` sets all others to their defaults |
 | `effect list`, `effect show <slug>` | Catalogue; parameters with type, range and default |
 | `effect push <file> [--slug S]` **T**, `effect pull <slug> [-o file]`, `effect delete <slug>` **T** | Upload, download, remove |
 | `effect dev <file> [--segment n] [--push]` **T** | Run on each save, without storing it (§6.2) |
 | `effect timing <slug> <ms\|default>` | The user's transition time for an effect |
-| `palette list`, `show`, `push <file>`, `pull <slug>`, `delete <slug>` | User palettes, as the JSON of FW §6.6 |
-| `preset list`, `save <name>`, `apply <name>`, `rename <old> <new>`, `delete <name>` | FW §6.7 |
+| `palette list`, `show <slug>`, `push <file> [--slug S]`, `pull <slug> [-o file]`, `delete <slug>` | Palettes, as the JSON of FW §6.6 (§2.2) |
+| `preset list`, `save <name> [--transition-ms N]`, `apply <name> [--transition-ms N]`, `rename <old> <new>`, `delete <name>` | FW §6.7 (§2.3) |
 | `relay list`, `relay set <n> <on\|off>` | FW §6.2 |
-| `config get [key]`, `config set <key=value>...` **T**, `config edit` **T**, `config apply <file>` **T** | Device config (§5.3) |
-| `device discover` | Lists devices found with mDNS |
-| `device info`, `device restart` **T** | |
-| `device update [--version V \| --file F]` **T** | Update over Wi-Fi (§5.4) |
+| `config get [key]`, `config set <key=value>... [--restart]` **T**, `config edit [--restart]` **T**, `config apply <file> [--restart \| --dry-run]` **T** | Device config (§5.3) |
+| `device discover` | Lists devices found with mDNS (§5.2) |
+| `device info`, `device restart` **T** | `restart` ends when the device answers again, after 60 s at most |
+| `device update [--version V \| --pre \| --file F]` **T** | Update over Wi-Fi (§5.4) |
 | `usb list` | Serial ports |
 | `usb flash`, `usb wifi`, `usb token`, `usb log`, `usb setup` | §7 |
 | `profile list`, `add <name> --host H`, `use <name>`, `delete <name>` | Devices known to the CLI (§4) |
@@ -64,13 +64,41 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 
 - `config` is always the device's. The CLI's own settings are only `profile`.
 - Commands that change the light take `--transition-ms`, if the endpoint accepts it (FW §6.3).
-- `segment set` reads the effect's schema to know the type of each `-p` value. An unknown key or a wrong type is
-  reported before anything is sent, with the valid ones. The device still has the last word.
+- `segment set` reads the effect's schema to know the type of each `-p` value (§2.1).
 - `effect show` and parameters are generated from the schema. The CLI has no code for any single effect.
-- Commands that delete something, replace a profile or erase flash ask first in a terminal. Without a terminal they need `--yes`.
+- Commands that delete something, replace a profile, a preset or a different local file, or erase flash ask first in a terminal. Without a
+  terminal they need `--yes`. `push` does not ask: replacing the version on the device is what it is for.
 - A command that is not built yet is not in the help. Calling it is exit code 2 with the code `not_built`.
 - An option with an empty value, such as `--host "$UNSET"`, is an error. Otherwise the default device would be used instead.
   An empty env variable counts as not set.
+
+### 2.1 Values of parameters
+
+- `segment set` gives each value the type in the schema: `count=5`, `reverse=true`, `palette=ocean`, `color=#ff8000`. Lists have
+  commas, `center=0.5,1`, which needs no quotes in a shell. `segment get` and `effect show` write values in the same way.
+- An unknown key or a wrong type is reported before anything is sent, an unknown key with the valid ones. That is exit code 2, with the codes and keys
+  of the device: `unknown_key`, `invalid_type`, `duplicate_key` and `params.count`. Ranges, options and palettes are left to the device, which is exit code 5.
+- `--reset` sends the defaults of the schema, with the values of `-p` in their place, in one request. Choosing the effect that runs
+  already would keep its values. Without `--effect` it is for the effect that is selected.
+- While a live script runs there is no schema (§6.2). A value is then sent as JSON if it is JSON, as a list if it is one with commas, and
+  otherwise as a string. If `GET /segments/{n}` shows a string for that key now, it is always sent as one. `--reset` is the error `no_schema`,
+  because the defaults are not known, unless `--effect` ends the live script.
+
+### 2.2 Palettes
+
+- `palette pull` writes the object with `name` and `stops` to stdout or to `-o`, and `push` takes exactly that, `-` for stdin with `--slug`.
+  On stdout it is the same JSON with and without `--json`. With `-o` the result has `slug`, `hash` and `file`.
+  A file that is replaced is only replaced when the new one is complete.
+- `push` removes the spaces, because the device counts them too. The slug is the file name without `.json`, or `--slug`.
+
+### 2.3 Presets
+
+- The names of new presets are sent as NFC (FW §6.7). To find a preset, the name counts as it was given first, then as NFC, then any that has the
+  same NFC: other clients may have saved it differently, and it must be possible to delete it.
+- `preset rename` stores the entry of the list under the new name, with all its fields, and deletes the old one only if the device
+  answers with the same preset. If that `DELETE` fails, both are there and the error says so. It needs room for one more preset for a moment. A damaged preset cannot be renamed.
+- `preset save` and `rename` look at the list and ask before they replace another preset. The device cannot do that check together with the
+  change, so one that somebody saves in the same moment can still be replaced.
 
 ---
 
@@ -92,12 +120,12 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | 0 | Done |
 | 1 | Any other error. Also: another device than the profile's answers (`wrong_device`), an answer that is not Lumicore's, a "no" to a question |
 | 2 | Wrong usage, also no host |
-| 3 | The device cannot be reached, or the port cannot be opened, or nothing answers on it |
+| 3 | The device cannot be reached, or the port cannot be opened, or nothing answers on it. Also: there is no network to look for devices in |
 | 4 | Token missing or wrong |
-| 5 | The device refused the request, or could not join the Wi-Fi network |
+| 5 | The device refused the request, or the CLI found out before that it would, with the same `code`. Also: the device could not join the Wi-Fi network |
 | 6 | The config was changed by someone else (412) |
-| 7 | The update was not confirmed or was rolled back |
-| 130 | Stopped with Ctrl-C |
+| 7 | The update was not confirmed or was rolled back, or the device does not run the new firmware for another reason |
+| 130 | Stopped with Ctrl-C. Not `effect dev`, which ends that way (§6.2) |
 
 Commands, JSON fields and exit codes are an interface: tests cover them, and they change only with a note in the release.
 Fields can be added.
@@ -151,6 +179,9 @@ The **token** comes from `--token-file <path>` (`-` is stdin), then `LUMICORE_TO
 - If a profile has an `id`, commands with the token first compare it with `GET /info`. An address can move to another
   device, which must not get the token. This also applies to a token from `--token-file` or `LUMICORE_TOKEN`.
   The token only goes over a connection on which the device has just told its `id`, so each request with it has a `GET /info` before it.
+- Without an `id` in the profile, the device that answers the first request of a command with the token is the one for the whole command
+  (`KeepDevice` in `internal/api`). If another one has the address later, such as after a restart, a download or an hour in the editor,
+  the command ends with `wrong_device`, and that device gets neither the token nor a change.
 - `401` never deletes a stored token.
 - The API is plain HTTP, so a sniffer on the network can read the token. `profile add` says so.
 
@@ -173,37 +204,112 @@ One package, `internal/api`, is the only code that speaks HTTP to a device.
 
 ### 5.2 Discovery and `.local` names
 
-- `device discover` browses `_lumicore._tcp` for 3 s and shows name, address, version and `id` (FW §6.1), with a line to copy
-  for `profile add`.
-- Without cgo, Go's resolver on Linux does not use the system's mDNS, so `lumicore.local` would fail there. The
-  CLI resolves `.local` names itself if the system cannot. (unverified on each platform)
-- macOS may ask for local network permission for the terminal. If nothing is found, the text says so.
-- The mDNS library is chosen in C5, after a trial on macOS, Linux and Windows.
+**`device discover`** asks for `_lumicore._tcp` for 3 s and shows name, `id`, address, host and version (FW §6.1), with a line to
+copy for `profile add` for each device.
+
+- The `id` identifies a device. Names and hosts do not: two devices can have the same name, and mDNS then gives one of them a suffix, not
+  always the same one. So what each sender says is kept apart, and never joined by name.
+- An announcement without a valid `id`, port or IPv4 address is left out, which `--debug` shows. The same `id` at two addresses is
+  listed twice, with a warning.
+- The line for `profile add` has the address, because it is unique. Its name for the profile has only letters, digits and dashes, because
+  the device's name can come from anybody and the line ends up in a shell. No two lines have the same name.
+- To find nothing is exit code 0 and `{"devices": []}`. The possible reasons go to stderr, on macOS also the permission for the local
+  network. If no question can be sent, that is `unreachable`, exit code 3. macOS should do this without the permission. (unverified)
+
+**`.local` names** go to the system first. If it says no, or nothing for 500 ms, the CLI asks with mDNS itself, on each platform. This is needed
+on Linux: without cgo, Go does not use the system's mDNS there.
+
+- Only names with one label before `.local`, as in FW §6.1. Others can be from a DNS server.
+- The system gets the name with a dot at the end, so that a search domain cannot turn it into `lumicore.local.example.org`.
+- If the system knows several addresses, they are tried in its order, within 5 s together, until one accepts a connection. The `id` is then checked
+  on this connection. Nothing that was sent is repeated at the next address.
+- An mDNS answer that was used is kept for its TTL, up to 2 minutes and only in memory, because each request with the token is a new connection. If nothing accepts
+  a connection there, it is asked for again.
+- None of this says who is at the address. The check of the `id` in §4 is on the connection itself, after the name was resolved.
+
+**How it asks.** Each interface with an IPv4 address gets two sockets, except loopback and VPNs, and each question goes out from both, once per second:
+
+- One with a port of its own, to which devices answer directly. It works if port 5353 is not shared, and should get through the Windows firewall. (unverified)
+- One on the shared port 5353, where devices answer to all. Firewalls on Linux often let only that through. (unverified)
+- Repeating is necessary: in 8 rounds with two boards, single questions were often lost, but both boards had answered within 1.7 s in 7 of them.
+  A run asks three times, so one lost packet cannot make the list empty. A device that has just restarted can still be missing.
+- There are no questions over IPv6, because the firmware has no IPv6 address.
+- Answers from outside of the networks of this computer are dropped (RFC 6762 §11).
+
+Tried on 2026-12-27: macOS, and the static binary (arm64) in a Linux container with a program that carried the mDNS packets between the container's
+network and the real one. Both found a real board and reached it by its `.local` name. Not tried: Linux directly in the network of the
+board, Linux with a firewall or a running Avahi, Windows, and macOS without the permission.
+
+**Library** (compared on 2026-12-27). `internal/discover` asks itself, with `github.com/miekg/dns` for the packets and `golang.org/x/net/ipv4` for the
+choice of the interface. Both are BSD-3-Clause and need no cgo.
+
+| | Last change | Why not |
+|---|---|---|
+| `hashicorp/mdns` | 2026-12, MIT | One interface per query. Asks once. Joins records by name and by host, so two devices with the same name become one. No lookup of host names |
+| `brutella/dnssd` | 2026-02, MIT | Only port 5353. Joins by name. Asks once. No lookup of host names |
+| `grandcat/zeroconf`, `libp2p/zeroconf` | 2023-12, 2025-08, MIT | Hardly maintained. Only port 5353. Joins by name |
+| `pion/mdns` | 2026-11, MIT | Looks up names and services, but uses `dnsmessage` of `golang.org/x/net`, which refuses a packet with a dot in the name of a device ("Desk v1.2") |
+| `corecloser/go-mdns` | 2026-12, v0.1.0 | New, and without users |
+
+Version 1 of `miekg/dns` only gets fixes; version 2 is on Codeberg. That is enough for packets that have not changed in years, and only one package uses it.
 
 ### 5.3 Config
 
-- Every change is read, change, `PUT` with `If-Match` (FW §6.2). A 412 is exit code 6, and nothing is overwritten.
+- Every change is read, change, `PUT` with `If-Match` (FW §6.2). A 412 is exit code 6, and nothing is overwritten. An answer without an
+  `ETag` is an error, because a change could then overwrite that of someone else.
+- All fields are sent back as they came, also those that the CLI does not know.
+- `config get <key>` prints one top-level field: a string without quotes, or any JSON value with `--json`. In text, the lines of a relay
+  have the names that the device uses in its errors, such as `relays[0].pin`.
 - `config set` takes top-level fields and types them like the current value. Relays are changed with `edit` or `apply`.
-- `config edit` opens `$VISUAL` or `$EDITOR`. If the device refuses the text, the editor opens again with the error on top. The
-  text is never lost: on giving up, its path is printed.
-- `config apply` takes the output of `config get --json`, `-` for stdin. It shows the differences first. `--dry-run` stops there.
-- If `restart_required` is true, the CLI says so. `--restart` restarts and waits until the device answers.
+- `config edit` opens `$VISUAL` or `$EDITOR`, or else `vi`, on Windows `notepad`. If the device refuses the text, the editor opens again
+  with the error on top, as a comment. Closing it without a change gives up. The text is never lost: on giving up, on a 412 and on any
+  other error its path is printed, and `config apply` takes that file with its comment. The file is only replaced when the new text is complete.
+  - `sh` reads the command of the editor, so it can have options and quotes. On Windows the CLI splits it at spaces outside of double quotes.
+  - It needs a terminal and does not work with `--json`, because it is a question to the user.
+- `config apply` takes the output of `config get --json`, `-` for stdin. It shows the differences first, on stderr. `--dry-run` stops there,
+  has them as its result, and needs no token. It cannot find wrong values: only the device checks those, when it gets them.
+  - The file replaces the config that the device has at that moment, so a change made after the file was written is among the differences.
+  - A field that is twice in the file is an error.
+- If `restart_required` is true, the CLI says so. `--restart` then restarts and waits until the device answers, and the result has
+  `restart_required` as false. If only the restart fails, the message says that the config was saved.
+
+**Restart.** The CLI sees one by the uptime in `/info`, compared with the time since an earlier answer, and only of the device with the same `id`.
+It waits 60 s at most: a request that still runs then is stopped. If the connection breaks at the request, it looks for a restart too, for 6 s, before it reports the error.
 
 ### 5.4 Update
 
 `device update` does what `scripts/ota.sh` does, which can then be removed from the firmware.
 
-1. Read `/info`. If the running firmware is not confirmed, stop and say to wait 30 s.
-2. Get the image: the latest release, `--version`, or `--file`. Check its SHA-256 against `manifest.json`, and that
-   it is for the device's chip.
-3. Upload with a progress bar. Other requests wait on the device during that time (FW §5.4).
+1. Read `/info`. If the running firmware is not confirmed, stop and say to wait 30 s. Check the token with `GET /auth`: the device can close
+   the connection before the client has read why an upload was refused.
+2. Get the image: the latest release, `--pre`, `--version`, or `--file`. Check that it is Lumicore's and for the device's chip. The SHA-256 of a
+   release is checked against its `manifest.json`. A file has none, but the device checks the one that is in every image.
+3. Look at `/info` again, because a download can take long. Upload with a progress bar. Other requests wait on the device during that time (FW §5.4).
 4. Wait for the restart, for the build of the image, and for `confirmed`, up to 3 minutes.
 
 - Success is reported only after `confirmed`. A return to the old firmware is "rolled back", exit code 7.
-- If the connection breaks, the CLI looks at what the device runs instead of guessing.
-- Releases come from GitHub without an account and are cached. Pre-releases need `--version` or `--pre`.
+- If the device runs the build of the image already, nothing is sent. The result is `{"updated": false, ...}` with exit code 0. The same
+  goes for the latest release if the device runs a newer version. `--version` also installs an older one.
+- If the connection breaks, the CLI looks at what the device runs instead of guessing. If the old firmware still answers after 6 s, the image was
+  not installed, because the device restarts about a second after that.
+- With exit code 7 the `code` says more: `rolled_back`, `not_confirmed` (after 3 minutes), `not_updated` (the connection broke, and the old firmware runs),
+  `other_build` (someone else updated the device), `update_unknown` (no answer).
+- After Ctrl-C during the wait, the message says that the device goes on by itself.
 
----
+**Releases** (`internal/release`) come from GitHub without an account. Pre-releases need `--version` or `--pre`.
+
+- The latest one is `releases/latest/download/manifest.json`, and all others `releases/download/v<version>/`. Only `--pre` uses the API of GitHub, which allows
+  60 requests per hour and address. It takes the highest version of the last 30 releases.
+- Files are cached in `$XDG_CACHE_HOME/lumicore/releases/<version>`, `~/.cache` without it, also on macOS, and `%LocalAppData%` on Windows. A file from the cache is
+  checked like a downloaded one. The manifest is always asked for, and the cached one used only if GitHub does not answer, with `--version`.
+  A manifest is only stored after it was checked, so a bad answer never replaces a good one.
+- Names, versions and sizes in the manifest are checked, because they become paths. The rules for names are those of all systems: no two that
+  differ only in case, no `CON` or `nul.bin`, no dot at the end. A file has 32 MB at most, and the manifest 1 MB.
+- From a folder, only regular files in it are read (`os.Root`). A link that leads out of it is an error, and so is a file longer than the manifest says,
+  before anything of it is read. The same goes for the cache.
+- A redirect from https to http is refused. A download that stands still
+  for 30 s is an error.
+- `HTTPS_PROXY` is used here, unlike for devices.
 
 ## 6. Effects
 
@@ -211,23 +317,44 @@ One package, `internal/api`, is the only code that speaks HTTP to a device.
 
 - The slug is the file name without `.lua`, or `--slug`. Built-in slugs cannot be replaced.
 - If the catalogue has the same `hash` already, nothing is sent.
-- A `script_error` is printed as `fire2.lua:12: message`, so that editors can jump to it.
+- A `script_error` is printed as `fire2.lua:12: message`, with the path as it was given and without `error:` before it, so that
+  editors can jump to it. With `--json` the message is the same, and `line` is a field.
+- `effect pull` writes the script to stdout byte for byte, or escaped if that is a terminal. With `-o` it asks before it replaces a
+  different file, and replaces it only when the new one is complete. What is not a regular
+  file, such as a pipe or a device, is refused, except the null device. `--json` has `slug`, `hash` and `source`, or `file` with `-o`.
 
 ### 6.2 Dev
 
 `effect dev fire2.lua` runs the script on the segment with `PUT /segments/{n}/live` and again on each save. Nothing is stored
 on the device until `effect push`.
 
-- It watches the directory, because many editors replace the file instead of writing to it. Saves close together count as one.
+- It looks at the file 10 times a second, and reads it when two looks in a row see the same change. So it notices editors that
+  replace the file instead of writing to it, does not read one that is still being written, and saves close together count as one. This needs no library,
+  and works on network drives. (It was to watch the directory with events of the system.)
+- A save without a change does nothing, except after the light was lost (below).
 - A refused script leaves the last good version running. Its error is printed in the format of §6.1; the device calls the
-  script `live`, so the CLI puts the file name in its place.
+  script `live`, so the CLI puts the file name in its place. The session can also start with a broken script.
 - The device ends a live script 30 s after the last `PUT`. So the CLI repeats it every 10 s, but **looks first** with
   `GET /segments/{n}`: if somebody has selected something else meanwhile, it does not take the light back. It says so and waits for the next save.
+- The session knows one owner of the light at a time: the version that it saw or was told last, or nobody. A `PUT` or `DELETE` for a live script is
+  sent only once, also if the device is `busy`, and it looks again before each further try. A new version is sent again
+  only if the segment still shows what it showed when the file was saved.
+- **Limits.** The API has no conditional `PUT` or `DELETE`, so somebody's change in the few milliseconds between the look and the request
+  is overwritten. And two clients with exactly the same script cannot be told apart, because only its hash is known.
 - It reads the segment once per second. `live_error` is printed once. A script that failed is not sent again until it changes.
+- If the device does not answer for a while, the session goes on, with one warning. If the device cannot be reached at the start, the command fails.
 - Values changed with `segment set <n> -p` meanwhile are kept by the device between versions. While a script is live, `effect` is
   `null` and the device has no schema for it, so `segment set` sends the values as JSON types and lets the device check them.
-- On Ctrl-C it sends `DELETE`, and the previous effect returns with its values. If the CLI is killed, the device does that after 30 s.
-- `--push` stores the last good version at the end.
+- On Ctrl-C it sends `DELETE`, and the previous effect returns with its values. A request that runs may finish first, for up to 3 s,
+  so that it cannot start the script afterwards. The script of somebody else is left alone, also if it is an earlier version of this one.
+  After a version that failed nothing has to be ended, and the device forgets its error after 30 s. If the CLI is killed, the device ends the script after 30 s.
+- **Ctrl-C is the normal end, so the exit code is 0**, also for `SIGTERM`. It is 130 only before the script was first sent. If the script
+  could not be ended or stored, that error gives the exit code.
+- `--push` stores the last good version at the end: the last one that was seen to run without an error. If there is none, the
+  code is `nothing_to_push`. The name of a built-in effect is refused at the start.
+- With `--json` each line has an `event`: `running` (with `hash` and `segment`), `refused` and `failed` (with `error`), `lost` and `ended` (with
+  `segment`) and `pushed` (with `effect`). Errors of the script are events on stdout, because they do not end the command.
+- Firmware without live scripts is named in the error.
 
 ### 6.3 Check (after the first release)
 
@@ -244,7 +371,7 @@ pinned firmware release (FW §5.8) in wazero, a WebAssembly runtime in pure Go.
 
 ### 7.1 Flashing
 
-`usb flash [--port P] [--version V | --dir D] [--erase | --keep]` uses `tinygo.org/x/espflasher` (BSD-3-Clause), v0.10.0.
+`usb flash [--port P] [--version V | --pre | --dir D] [--erase | --keep]` uses `tinygo.org/x/espflasher` (BSD-3-Clause), v0.10.0.
 
 Tried on 2026-12-26 and 27 on a classic ESP32 (Dig2Go, CH340, macOS):
 
@@ -275,7 +402,9 @@ Not tried: ESP32-S3, Windows and Linux.
   port after a reset, which nobody can tell from another board. Hold BOOT, press RESET, and choose the port that appears then. (Not tried)
 - The library rewrites the flash size in image headers to the detected one. The CLI passes the manifest's settings
   explicitly, so that what is written is what was released.
-- `--dir` takes a folder with the files of a release, as `scripts/release.py` makes them.
+- It installs the latest release, or with `--version`, `--pre` another one, as `device update` (§5.4). `--dir` takes a folder with the files of
+  a release, as `scripts/release.py` makes them. The release is looked for before the board is touched. Its files are downloaded when the chip is known, and
+  all of them are there and checked before anything is erased. The checks of the parts above are the same for each source.
 - **Erase or keep.** Other firmware can leave a file system that Lumicore cannot use (FW §5.4). `--keep` keeps Wi-Fi, token and
   settings. With neither, the CLI asks in a terminal and stops in a script. `--erase` in a script also needs `--yes`.
 - The result has the `id` of the device, which the chip knows without firmware.
@@ -308,7 +437,7 @@ Not tried: ESP32-S3, Windows and Linux.
   if its start is missing, because it could be the end of a token. Also hidden is any other hex number of 24 digits or more, in case the
   text before the token is damaged.
 - **`usb setup`** does all of it: flash, Wi-Fi, token, a profile with host, `id` and token, and the LEDs. Each step can be
-  left out with `--skip flash,wifi,profile`, and a failure says which command goes on from there.
+  left out with `--skip flash,wifi,profile,leds`, and a failure says which command goes on from there.
   - What can be asked before the work starts is asked then: the name of the profile, and erase or keep. In a script everything that is missing is
     an error before the board is touched.
   - **The password only goes to the same board.** When the port is opened again after the loader, its USB ID and serial number must be those from the start,
@@ -320,10 +449,16 @@ Not tried: ESP32-S3, Windows and Linux.
   - The `id` from the chip must be the one at the new address before that gets the token. The firmware does not tell its `id` on the port, so with
     `--skip flash` the CLI asks the chip through its loader, which restarts the device.
   - As with `profile add`, the new profile is not made the default.
-  - **LEDs (not built yet, needs C3):** pixel type, data pin, LED count and colour order, with the device's current values as defaults. They are sent as in
-    §5.3, followed by a restart. The device checks the pins, and its error leads back to the question.
-  - Without a terminal the values come from `--pixel-type`, `--data-pin`, `--led-count` and `--color-order`. What is not given stays
-    as it is.
+  - **LEDs:** pixel type, data pin, LED count and color order, from `--pixel-type`, `--data-pin`, `--led-count` and `--color-order`. In a terminal those
+    that are missing are asked for, with the device's current values as defaults. That is at the end, because only the device knows them. In a script they stay as
+    they are, and without any of these options the step does nothing.
+  - They are sent as in §5.3, followed by a restart if the device wants one. They are sent also without a difference, because the answer says whether an earlier change
+    still waits for a restart.
+  - The device checks the values. In a terminal its error leads back to the question, also for a field that was not asked for, such as `clock_pin` for
+    `apa102`. If it names another use of the same pin, such as `relays[0].pin`, the data pin is asked for again. In a script it is an error with exit code 5. The profile is stored then.
+  - Before anything is erased the CLI finds what is wrong for each firmware and chip: no number, a pin below 0, no LEDs, or a color order that is not r, g and b
+    once each. Which types and pins there are, only the device knows, so an unknown type is found at the end.
+  - This step needs the token, so it reads that and the `id` also with `--skip profile`.
 
 ---
 
@@ -337,7 +472,7 @@ internal/apitest/    fake device for tests
 internal/profile/    config file, choice of host and token
 internal/output/     tables, JSON, errors, prompts
 internal/release/    firmware releases: download, checksums, cache
-internal/discover/   mDNS
+internal/discover/   mDNS: devices and .local names. Used by cli and api
 internal/serial/     ports, Improv, token line
 internal/flash/      wrapper around espflasher
 internal/usbtest/    fake board on a serial port for tests
@@ -349,12 +484,18 @@ internal/usbtest/    fake board on a serial port for tests
 
 **Tests**
 
-- The fake device in `internal/apitest` behaves like FW §6: token, `ETag`, error codes, restart, and an update with trial and rollback.
+- The fake device in `internal/apitest` behaves like FW §6: token, `ETag`, error codes, restart, and an update with trial and rollback. It
+  has its own clock, so tests of a 3 minute wait take no time.
+- `internal/release/releasetest` makes images and releases, and serves them at the addresses of GitHub.
 - `LUMICORE_TEST_HOST=<address> go test ./internal/apitest` sends the same requests to a real device, to check that the fake one still behaves like it.
+  A config that must be refused goes there with an `If-Match` that never fits, so that it is not saved even if the device takes it.
 - Golden files for help, text and JSON output of each command.
 - Improv and the token line are tested on recorded bytes, with a made-up token.
 - `internal/usbtest` is a board on a port that takes the place of the library's loader and port, so the `usb` commands run in tests without one.
-- `scripts/device-test.sh` runs the built binary against a real board. It restores state and config afterwards. It uses the
+- `scripts/device-test.sh` runs the built binary against a real board. It restores state and config afterwards. Of the config it
+  only changes `led_count`, never a pin, and it puts it back only if nobody else has changed it. The cleanup is done by
+  `scripts/put-back`, which checks the `id` of the device on the same connection before each change. With an app image it also tests
+  updates: a damaged image, one that crashes (made from it by `scripts/crash-image`), and the image itself, which the board keeps. It uses the
   firmware's `scripts/with-board.sh`, because other threads share the board.
 - CI runs the tests on macOS, Linux and Windows.
 
@@ -376,7 +517,7 @@ A tag `v<version>` runs GoReleaser. CLI versions are independent of firmware ver
 - The install script checks the SHA-256 and installs to `~/.local/bin` without `sudo`, unless told otherwise.
 - The container is for network commands. mDNS and USB do not work in it without extra options.
 - `lumicore version` also shows the firmware of the device if a host is set. If that does not answer, it is only a warning. A wrong choice of the device is an error. The oldest supported firmware is the first
-  release. If an endpoint is missing, the error names the firmware version instead of showing a bare 404.
+  release. If an endpoint is missing, the error says that the firmware does not have the function, instead of showing a bare 404.
 
 ---
 
@@ -401,7 +542,6 @@ Each ends in something that can be shown. C0 comes first and alone. C1 to C5 the
 - C0 registers every noun and leaves a stub file for each, so later threads rarely touch the same lines. `effect` and `device` are shared, so
   each of their verbs is registered too. A stub leaves the help and its `Stub` field at the same time, so nobody edits `cli.go`.
 - `effect.go` is C1's. C2 uses `effect_dev.go` and `effect_files.go`. `device.go` is C0's, and C3 and C5 add their own files.
-- C4 starts with `--dir` and adds downloads and the LED step of `usb setup` when C3 is merged.
 - Only one thread can use a board at a time. C1, C2 and C5 need it briefly; C3 and C4 longest.
 - A change in `api` or `output` that others need goes to `main` first, as its own small branch.
 
