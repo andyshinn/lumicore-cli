@@ -16,10 +16,22 @@ tmp=$(mktemp -d) && [[ $tmp == /* && -d $tmp ]] || {
 }
 export XDG_CONFIG_HOME=$tmp AppData=$tmp LUMICORE_HOST=$host
 failed=0
-state=  # to put back
+state=    # to put back
+segment=  # the same
+timing=   # the same, for the effect "fire"
 
 # shellcheck disable=SC2329  # the trap calls it
 restore() {
+    if [[ -n $segment ]]; then
+        for name in palettes/cli-test presets/cli%2Ftest presets/cli%2Ftest%20%C3%A4; do
+            curl -s -m 15 --retry 3 -o /dev/null -X DELETE "http://$host/api/v1/$name"
+        done
+        if ! curl -sf -m 15 --retry 3 -o /dev/null -X PATCH --data-binary "$timing" "http://$host/api/v1/effects/fire" ||
+            ! curl -sf -m 15 --retry 3 -o /dev/null -X PATCH --data-binary "$segment" "http://$host/api/v1/segments/0"; then
+            echo "FAIL  the effect was not put back: $timing $segment" >&2
+            status=1
+        fi
+    fi
     if [[ -n $state ]]; then
         # Not with the CLI, which could be what is broken.
         curl -sf -m 15 --retry 3 -o /dev/null -X PATCH --data-binary "$state" "http://$host/api/v1/state" ||
@@ -74,6 +86,67 @@ check 5 '.error | .code == "out_of_range" and .key == "target_fps"' state set --
 check 5 '.error | .code == "invalid_value" and .key == "transitions.dither"' state set --power off --dither nope
 check 0 '.on' state get  # the refused ones changed nothing
 check 2 '.error.code == "usage"' state set
+
+# --- light (C1)
+
+original=$(curl -sf -m 15 "http://$host/api/v1/segments/0")
+timing=$(curl -sf -m 15 "http://$host/api/v1/effects/fire" | jq -ce '{transition_ms: .saved_transition_ms}')
+segment=$(jq -ce 'select(.effect != null) | {effect, params}' <<<"$original")
+if [[ -z $timing || -z $segment ]]; then
+    segment=
+    echo "segment 0 cannot be put back later: $original" >&2
+    exit 1
+fi
+check 0 ". == $original" segment get 0
+check 5 '.error.code == "not_found"' segment get 1
+
+check 0 '.effects | map(.slug) | contains(["fire", "comets"])' effect list
+check 0 '.schema.properties.cooling.default == 55' effect show fire
+check 5 '.error.code == "not_found"' effect show nope
+check 0 '. == {slug: "fire", saved_transition_ms: 150}' effect timing fire 150
+check 0 '.saved_transition_ms == 150' effect show fire
+check 0 '.saved_transition_ms == null' effect timing fire default
+
+check 0 '.effect == "comets" and .params.count == 5 and .params.bounce and .params.palette == "ocean"' \
+    segment set 0 --effect comets -p count=5 -p bounce=true -p palette=ocean --transition-ms 0
+check 0 '.params | .count == 2 and .bounce and .palette == "ocean"' segment set 0 -p count=2
+check 2 '.error | .code == "unknown_key" and .key == "params.cooling"' segment set 0 -p cooling=30
+check 2 '.error | .code == "invalid_type" and .key == "params.count"' segment set 0 -p count=many
+check 5 '.error | .code == "out_of_range" and .key == "params.count"' segment set 0 -p count=1000
+check 5 '.error.code == "unknown_effect"' segment set 0 --effect nope
+check 0 '.params | .count == 2 and .bounce' segment get 0  # the refused ones changed nothing
+
+if [[ $(curl -s -m 15 -o /dev/null -w '%{http_code}' "http://$host/api/v1/presets") == 404 ]]; then
+    echo "skip  presets: the firmware has none"
+else
+    check 0 '.transition_ms == 200 and .segments[0].effect == "comets"' preset save cli/test --transition-ms 200 --yes
+    check 0 '.effect == "fire"' segment set 0 --effect fire --transition-ms 0
+    check 0 '.segments[0] | .effect == "comets" and .params.count == 2 and .params.bounce' preset apply cli/test --transition-ms 0
+    check 2 '.error.code == "confirmation_needed"' preset save cli/test
+    check 0 '.name == "cli/test \u00e4" and .transition_ms == 200' preset rename cli/test $'cli/test a\xcc\x88'
+    check 0 '.presets | map(.name) | index("cli/test \u00e4") != null and index("cli/test") == null' preset list
+    check 5 '.error.code == "not_found"' preset apply cli/test
+    check 0 '.deleted == "cli/test \u00e4"' preset delete $'cli/test a\xcc\x88' --yes
+fi
+check 0 '.params | .count == 3 and (.bounce | not) and .palette == "neon"' segment set 0 --reset
+
+check 0 '.palettes | map(.slug) | contains(["heat"])' palette list
+check 0 '.stops | length == 4' palette show heat
+check 0 '.file' palette pull heat --output "$tmp/cli-test.json"
+check 0 '.slug == "cli-test" and (.builtin | not) and .name == "Heat"' palette push "$tmp/cli-test.json"
+check 0 '.params.palette == "cli-test"' segment set 0 -p palette=cli-test
+check 5 '.error.code == "builtin"' palette push "$tmp/cli-test.json" --slug heat
+check 0 '.deleted == "cli-test"' palette delete cli-test --yes
+check 0 '.params.palette == "neon"' segment get 0
+
+check 0 '.relays | type == "array"' relay list
+check 5 '.error.code == "not_found"' relay set 9 on
+follows=$(jq '.relays | map(.mode) | index("light") // empty' < <("$lumicore" relay list --json))
+if [[ -n $follows ]]; then
+    check 5 '.error.code == "follows_light"' relay set "$follows" on
+else
+    echo "skip  a relay that follows the light: there is none"
+fi
 
 # --- profiles (C0)
 

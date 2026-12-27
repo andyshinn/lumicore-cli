@@ -1,7 +1,7 @@
 # Lumicore CLI — Design
 
 **First written:** 2026-12-27
-**Status:** C0 is done (2026-12-27).
+**Status:** C0 and C1 are done (2026-12-27).
 **Goal:** One binary, `lumicore`, to flash, set up, control and update a Lumicore LED controller and to develop
 effects for it, for people, scripts and agents.
 
@@ -45,13 +45,13 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 |---|---|
 | `state get` | Power, brightness, target FPS, transitions |
 | `state set [--power on\|off] [--brightness 0-255\|N%] [--fps N] [--switch-ms N] [--value-ms N] [--interrupt X] [--dither X] [--transition-ms N]` | Changes only what is given, in one request |
-| `segment get <n>`, `segment set <n> [--effect S] [-p key=value]... [--reset]` | Effect and its parameters. `--reset` goes back to the defaults first |
+| `segment get <n>`, `segment set <n> [--effect S] [-p key=value]... [--reset] [--transition-ms N]` | Effect and its parameters. `--reset` sets all others to their defaults |
 | `effect list`, `effect show <slug>` | Catalogue; parameters with type, range and default |
 | `effect push <file> [--slug S]` **T**, `effect pull <slug> [-o file]`, `effect delete <slug>` **T** | Upload, download, remove |
 | `effect dev <file> [--segment n] [--push]` **T** | Run on each save, without storing it (§6.2) |
 | `effect timing <slug> <ms\|default>` | The user's transition time for an effect |
-| `palette list`, `show`, `push <file>`, `pull <slug>`, `delete <slug>` | User palettes, as the JSON of FW §6.6 |
-| `preset list`, `save <name>`, `apply <name>`, `rename <old> <new>`, `delete <name>` | FW §6.7 |
+| `palette list`, `show <slug>`, `push <file> [--slug S]`, `pull <slug> [-o file]`, `delete <slug>` | Palettes, as the JSON of FW §6.6 (§2.2) |
+| `preset list`, `save <name> [--transition-ms N]`, `apply <name> [--transition-ms N]`, `rename <old> <new>`, `delete <name>` | FW §6.7 (§2.3) |
 | `relay list`, `relay set <n> <on\|off>` | FW §6.2 |
 | `config get [key]`, `config set <key=value>...` **T**, `config edit` **T**, `config apply <file>` **T** | Device config (§5.3) |
 | `device discover` | Lists devices found with mDNS |
@@ -64,13 +64,40 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 
 - `config` is always the device's. The CLI's own settings are only `profile`.
 - Commands that change the light take `--transition-ms`, if the endpoint accepts it (FW §6.3).
-- `segment set` reads the effect's schema to know the type of each `-p` value. An unknown key or a wrong type is
-  reported before anything is sent, with the valid ones. The device still has the last word.
+- `segment set` reads the effect's schema to know the type of each `-p` value (§2.1).
 - `effect show` and parameters are generated from the schema. The CLI has no code for any single effect.
-- Commands that delete something, replace a profile or erase flash ask first in a terminal. Without a terminal they need `--yes`.
+- Commands that delete something, replace a profile, a preset or a different local file, or erase flash ask first in a terminal. Without a
+  terminal they need `--yes`. `push` does not ask: replacing the version on the device is what it is for.
 - A command that is not built yet is not in the help. Calling it is exit code 2 with the code `not_built`.
 - An option with an empty value, such as `--host "$UNSET"`, is an error. Otherwise the default device would be used instead.
   An empty env variable counts as not set.
+
+### 2.1 Values of parameters
+
+- `segment set` gives each value the type in the schema: `count=5`, `reverse=true`, `palette=ocean`, `color=#ff8000`. Lists have
+  commas, `center=0.5,1`, which needs no quotes in a shell. `segment get` and `effect show` write values in the same way.
+- An unknown key or a wrong type is reported before anything is sent, an unknown key with the valid ones. That is exit code 2, with the codes and keys
+  of the device: `unknown_key`, `invalid_type`, `duplicate_key` and `params.count`. Ranges, options and palettes are left to the device, which is exit code 5.
+- `--reset` sends the defaults of the schema, with the values of `-p` in their place, in one request. Choosing the effect that runs
+  already would keep its values. Without `--effect` it is for the effect that is selected.
+- While a live script runs there is no schema (§6.2). A value is then sent as JSON if it is JSON, as a list if it is one with commas, and
+  otherwise as a string. If `GET /segments/{n}` shows a string for that key now, it is always sent as one. `--reset` is the error `no_schema`,
+  because the defaults are not known, unless `--effect` ends the live script.
+
+### 2.2 Palettes
+
+- `palette pull` writes the object with `name` and `stops` to stdout or to `-o`, and `push` takes exactly that, `-` for stdin with `--slug`.
+  On stdout it is the same JSON with and without `--json`. With `-o` the result has `slug`, `hash` and `file`.
+- `push` removes the spaces, because the device counts them too. The slug is the file name without `.json`, or `--slug`.
+
+### 2.3 Presets
+
+- The names of new presets are sent as NFC (FW §6.7). To find a preset, the name counts as it was given first, then as NFC, then any that has the
+  same NFC: other clients may have saved it differently, and it must be possible to delete it.
+- `preset rename` stores the entry of the list under the new name, with all its fields, and deletes the old one only after a complete answer. If
+  that `DELETE` fails, both are there and the error says so. It needs room for one more preset for a moment. A damaged preset cannot be renamed.
+- `preset save` and `rename` look at the list and ask before they replace another preset. The device cannot do that check together with the
+  change, so one that somebody saves in the same moment can still be replaced.
 
 ---
 
@@ -337,7 +364,7 @@ A tag `v<version>` runs GoReleaser. CLI versions are independent of firmware ver
 - The install script checks the SHA-256 and installs to `~/.local/bin` without `sudo`, unless told otherwise.
 - The container is for network commands. mDNS and USB do not work in it without extra options.
 - `lumicore version` also shows the firmware of the device if a host is set. If that does not answer, it is only a warning. A wrong choice of the device is an error. The oldest supported firmware is the first
-  release. If an endpoint is missing, the error names the firmware version instead of showing a bare 404.
+  release. If an endpoint is missing, the error says that the firmware does not have the function, instead of showing a bare 404.
 
 ---
 
