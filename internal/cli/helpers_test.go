@@ -26,6 +26,7 @@ type session struct {
 	terminal bool   // all three streams are terminals
 	input    string // stdin of the next command
 	secret   string // what is typed for a hidden question
+	usb      USB    // from board()
 }
 
 func newSession(t *testing.T) *session {
@@ -72,6 +73,7 @@ func (s *session) streams(out, err *bytes.Buffer) Env {
 	return Env{
 		Version: "1.2.3",
 		Getenv:  func(name string) string { return s.env[name] },
+		USB:     s.usb,
 		Streams: output.Streams{
 			In: strings.NewReader(s.input), Out: out, Err: err,
 			InTerminal: s.terminal, OutTerminal: s.terminal, ErrTerminal: s.terminal, NoColor: true,

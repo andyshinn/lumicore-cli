@@ -1,0 +1,23 @@
+rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)
+configsip: 0, SPIWP:0xee
+clk_drv:0x00,q_drv:0x00,d_drv:0x00,cs0_drv:0x00,hd_drv:0x00,wp_drv:0x00
+mode:DIO, clock div:2
+load:0x3fff0040,len:6100
+load:0x40078000,len:15848
+load:0x40080400,len:3944
+entry 0x4008063c
+I (27) boot: ESP-IDF v6.1.1 2nd stage bootloader
+I (28) boot: chip revision: v3.1
+I (39) boot: Partition Table:
+I (42) boot: ## Label            Usage          Type ST Offset   Length
+I (68) boot:  3 ota_0            OTA app          00 10 00020000 00180000
+I (639) boot: Loaded app from partition at offset 0x20000
+I (659) app_init: Project name:     lumicore
+I (672) app_init: ELF file SHA256:  8ab949145...
+I (735) main_task: Calling app_main()
+I (740) main: Lumicore 0.1.0, build 8ab94914597156d0
+I (787) storage: Loaded /fs/config.json
+W (823) storage: GPIO12 is a strapping pin: hardware on it can block booting
+I (824) main: API token: [hidden]
+I (876) light: 60 LEDs on GPIO16, FastLED driver RMT
+I (1073) wifi:Set ps type: 0, coexist: 0

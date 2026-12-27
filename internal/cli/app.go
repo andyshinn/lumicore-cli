@@ -17,6 +17,7 @@ type Env struct {
 	Streams output.Streams
 	Getenv  func(string) string
 	Version string
+	USB     USB
 }
 
 // App is what each command's Run gets.

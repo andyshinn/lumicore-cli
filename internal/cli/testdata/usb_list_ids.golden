@@ -1,0 +1,18 @@
+$ lumicore usb list
+PORT   USB ID     PRODUCT
+COM3   1a86:7523  USB-SERIAL CH340
+COM10
+$ lumicore usb list --json
+{
+  "ports": [
+    {
+      "name": "COM3",
+      "vid": "1a86",
+      "pid": "7523",
+      "product": "USB-SERIAL CH340"
+    },
+    {
+      "name": "COM10"
+    }
+  ]
+}

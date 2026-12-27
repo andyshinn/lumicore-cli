@@ -1,0 +1,8 @@
+$ lumicore usb token
+8899aabbccddeeff0011223344556677
+--- stderr
+Using the port /dev/cu.usbserial-lumicore-test
+$ lumicore usb token --json
+{
+  "token": "8899aabbccddeeff0011223344556677"
+}
