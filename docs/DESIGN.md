@@ -214,7 +214,7 @@ One package, `internal/api`, is the only code that speaks HTTP to a device.
 - A `script_error` is printed as `fire2.lua:12: message`, with the path as it was given and without `error:` before it, so that
   editors can jump to it. With `--json` the message is the same, and `line` is a field.
 - `effect pull` writes the script to stdout byte for byte, or escaped if that is a terminal. With `-o` it asks before it replaces a
-  different file. `--json` has `slug`, `hash` and `source`, or `file` with `-o`.
+  different file, and replaces it only when the new one is complete. `--json` has `slug`, `hash` and `source`, or `file` with `-o`.
 
 ### 6.2 Dev
 
@@ -229,14 +229,18 @@ on the device until `effect push`.
   script `live`, so the CLI puts the file name in its place. The session can also start with a broken script.
 - The device ends a live script 30 s after the last `PUT`. So the CLI repeats it every 10 s, but **looks first** with
   `GET /segments/{n}`: if somebody has selected something else meanwhile, it does not take the light back. It says so and waits for the next save.
-  This `PUT` is sent only once, also if the device is `busy`, because a later try could come after somebody's change.
+- The session knows one owner of the light at a time: the version that it saw or was told last, or nobody. A `PUT` or `DELETE` for a live script is
+  sent only once, also if the device is `busy`, and it looks again before each further try. A new version is sent again
+  only if the segment still shows what it showed when the file was saved.
+- **Limits.** The API has no conditional `PUT` or `DELETE`, so somebody's change in the few milliseconds between the look and the request
+  is overwritten. And two clients with exactly the same script cannot be told apart, because only its hash is known.
 - It reads the segment once per second. `live_error` is printed once. A script that failed is not sent again until it changes.
-- If the device does not answer for a while, the session goes on, with one warning. A version whose `PUT` broke off is sent again only if
-  the segment still shows the one before. If the device cannot be reached at the start, the command fails.
+- If the device does not answer for a while, the session goes on, with one warning. If the device cannot be reached at the start, the command fails.
 - Values changed with `segment set <n> -p` meanwhile are kept by the device between versions. While a script is live, `effect` is
   `null` and the device has no schema for it, so `segment set` sends the values as JSON types and lets the device check them.
 - On Ctrl-C it sends `DELETE`, and the previous effect returns with its values. A request that runs may finish first, for up to 3 s,
-  so that it cannot start the script afterwards. The script of somebody else is left alone. If the CLI is killed, the device ends the script after 30 s.
+  so that it cannot start the script afterwards. The script of somebody else is left alone, also if it is an earlier version of this one.
+  After a version that failed nothing has to be ended, and the device forgets its error after 30 s. If the CLI is killed, the device ends the script after 30 s.
 - **Ctrl-C is the normal end, so the exit code is 0**, also for `SIGTERM`. It is 130 only before the script was first sent. If the script
   could not be ended or stored, that error gives the exit code.
 - `--push` stores the last good version at the end: the last one that was seen to run without an error. If there is none, the
