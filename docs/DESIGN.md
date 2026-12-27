@@ -54,7 +54,7 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | `preset list`, `save <name>`, `apply <name>`, `rename <old> <new>`, `delete <name>` | FW §6.7 |
 | `relay list`, `relay set <n> <on\|off>` | FW §6.2 |
 | `config get [key]`, `config set <key=value>...` **T**, `config edit` **T**, `config apply <file>` **T** | Device config (§5.3) |
-| `device discover` | Lists devices found with mDNS |
+| `device discover` | Lists devices found with mDNS (§5.2) |
 | `device info`, `device restart` **T** | |
 | `device update [--version V \| --file F]` **T** | Update over Wi-Fi (§5.4) |
 | `usb list` | Serial ports |
@@ -92,7 +92,7 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | 0 | Done |
 | 1 | Any other error. Also: another device than the profile's answers (`wrong_device`), an answer that is not Lumicore's, a "no" to a question |
 | 2 | Wrong usage, also no host |
-| 3 | The device cannot be reached, or the port cannot be opened |
+| 3 | The device cannot be reached, or the port cannot be opened. Also: there is no network to look for devices in |
 | 4 | Token missing or wrong |
 | 5 | The device refused the request |
 | 6 | The config was changed by someone else (412) |
@@ -173,12 +173,46 @@ One package, `internal/api`, is the only code that speaks HTTP to a device.
 
 ### 5.2 Discovery and `.local` names
 
-- `device discover` browses `_lumicore._tcp` for 3 s and shows name, address, version and `id` (FW §6.1), with a line to copy
-  for `profile add`.
-- Without cgo, Go's resolver on Linux does not use the system's mDNS, so `lumicore.local` would fail there. The
-  CLI resolves `.local` names itself if the system cannot. (unverified on each platform)
-- macOS may ask for local network permission for the terminal. If nothing is found, the text says so.
-- The mDNS library is chosen in C5, after a trial on macOS, Linux and Windows.
+**`device discover`** asks for `_lumicore._tcp` for 3 s and shows name, `id`, address, host and version (FW §6.1), with a line to
+copy for `profile add` for each device.
+
+- The `id` identifies a device. Names and hosts do not: two devices can have the same name, and mDNS then gives one of them a suffix, not
+  always the same one. So what each sender says is kept apart, and never joined by name.
+- An announcement without a valid `id`, port or IPv4 address is left out, which `--debug` shows. The same `id` at two addresses is
+  listed twice, with a warning.
+- The line for `profile add` has the address, because it is unique. Its name for the profile has only letters, digits and dashes, because
+  the device's name can come from anybody and the line ends up in a shell.
+- To find nothing is exit code 0 and `{"devices": []}`. The possible reasons go to stderr, on macOS also the permission for the local
+  network. If no question can be sent, that is `unreachable`, exit code 3. This is what macOS does without the permission.
+
+**`.local` names** go to the system first. If it says no, or nothing for 500 ms, the CLI asks with mDNS itself, on each platform. This is needed
+on Linux: without cgo, Go does not use the system's mDNS there.
+
+- Only names with one label before `.local`, as in FW §6.1. Others can be from a DNS server.
+- The answer is kept for its TTL, up to 2 minutes and only in memory, because each request with the token is a new connection. If nothing accepts
+  a connection there, it is asked for again.
+- None of this says who is at the address. The check of the `id` in §4 is on the connection itself, after the name was resolved.
+
+**How it asks.** Each interface with an IPv4 address gets two sockets, except loopback and VPNs, and each question goes out from both, once per second:
+
+- One with a port of its own, to which devices answer directly. It works if port 5353 is not shared, and through the Windows firewall.
+- One on the shared port 5353, where devices answer to all. Firewalls on Linux often let only that through.
+- Repeating is necessary: in 8 rounds with two boards, single questions were often lost, but both boards had answered within 1.7 s in 7 of them.
+- There are no questions over IPv6, because the firmware has no IPv6 address.
+- Answers from outside of the networks of this computer are dropped (RFC 6762 §11).
+
+**Library** (compared on 2026-12-27). `internal/discover` asks itself, with `github.com/miekg/dns` for the packets and `golang.org/x/net/ipv4` for the
+choice of the interface. Both are BSD-3-Clause and need no cgo.
+
+| | Last change | Why not |
+|---|---|---|
+| `hashicorp/mdns` | 2026-12, MIT | One interface per query. Asks once. Joins records by name and by host, so two devices with the same name become one. No lookup of host names |
+| `brutella/dnssd` | 2026-02, MIT | Only port 5353. Joins by name. Asks once. No lookup of host names |
+| `grandcat/zeroconf`, `libp2p/zeroconf` | 2023-12, 2025-08, MIT | Hardly maintained. Only port 5353. Joins by name |
+| `pion/mdns` | 2026-11, MIT | Looks up names and services, but uses `dnsmessage` of `golang.org/x/net`, which refuses a packet with a dot in the name of a device ("Desk v1.2") |
+| `corecloser/go-mdns` | 2026-12, v0.1.0 | New, and without users |
+
+Version 1 of `miekg/dns` only gets fixes; version 2 is on Codeberg. That is enough for packets that have not changed in years, and only one package uses it.
 
 ### 5.3 Config
 
@@ -300,7 +334,7 @@ internal/apitest/    fake device for tests
 internal/profile/    config file, choice of host and token
 internal/output/     tables, JSON, errors, prompts
 internal/release/    firmware releases: download, checksums, cache
-internal/discover/   mDNS
+internal/discover/   mDNS: devices and .local names. Used by cli and api
 internal/serial/     ports, Improv, token line
 internal/flash/      wrapper around espflasher
 ```
