@@ -2,14 +2,16 @@
 go = "1.27.5"
 golangci-lint = "2.16.0"  # also in .github/workflows/ci.yml
 shellcheck = "0.11.0"
+actionlint = "1.7.12"
+goreleaser = "2.20.7"  # also in .github/workflows/ci.yml and release.yml
 
 [tasks.build]
 description = "Build ./lumicore"
 run = "CGO_ENABLED=0 go build -o lumicore ./cmd/lumicore"
 
 [tasks.lint]
-description = "go vet, golangci-lint and shellcheck"
-run = ["go vet ./...", "golangci-lint run", "shellcheck scripts/*.sh"]
+description = "go vet, golangci-lint, shellcheck, actionlint and the release config"
+run = ["go mod tidy -diff", "go vet ./...", "golangci-lint run", "shellcheck install.sh scripts/*.sh", "actionlint", "goreleaser check"]
 
 [tasks.test]
 description = "All tests"
@@ -19,6 +21,19 @@ run = "go test -race ./..."
 description = "Compile for each platform of a release"
 run = "scripts/cross-build.sh"
 
+[tasks.licenses]
+description = "Everything that is linked has a license that we know"
+run = "go run ./scripts/licenses > /dev/null"
+
 [tasks.check]
-description = "What CI checks"
-depends = ["lint", "test", "cross"]
+description = "What CI checks, without the packages"
+depends = ["lint", "test", "cross", "licenses"]
+
+[tasks.snapshot]
+description = "Make the files of a release in dist, without publishing anything. Needs Docker with buildx"
+run = "goreleaser release --snapshot --clean"
+
+[tasks.packages]
+description = "Install the files of a snapshot in containers"
+depends = ["snapshot"]
+run = "scripts/test-packages.sh"

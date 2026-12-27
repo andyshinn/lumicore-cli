@@ -30,6 +30,7 @@ type session struct {
 	terminal bool   // all three streams are terminals
 	input    string // stdin of the next command
 	secret   string // what is typed for a hidden question
+	usb      USB    // from board()
 
 	clock     *Clock // of the device, so that nothing waits for real. nil: the real one
 	releases  *release.Source
@@ -49,8 +50,14 @@ func on(t *testing.T, d *apitest.Device) *session {
 	t.Helper()
 	s := newSession(t)
 	s.env["LUMICORE_HOST"] = d.Host()
+	s.clock = clockOf(d)
+	return s
+}
+
+// clockOf is a clock that moves that of the device.
+func clockOf(d *apitest.Device) *Clock {
 	now := time.Now()
-	s.clock = &Clock{
+	return &Clock{
 		Now: func() time.Time { return now },
 		Wait: func(ctx context.Context, pause time.Duration) error {
 			now = now.Add(pause)
@@ -58,7 +65,6 @@ func on(t *testing.T, d *apitest.Device) *session {
 			return ctx.Err()
 		},
 	}
-	return s
 }
 
 func (s *session) configFile() string { return filepath.Join(s.folder, "lumicore", "config.toml") }
@@ -105,7 +111,10 @@ type result struct {
 func (s *session) streams(out, err *bytes.Buffer) Env {
 	return Env{
 		Version: "1.2.3",
+		Commit:  "0123456789abcdef0123456789abcdef01234567",
+		Date:    "2027-01-02T03:04:05Z",
 		Getenv:  func(name string) string { return s.env[name] },
+		USB:     s.usb,
 		Clock:   s.clock, Releases: s.releases,
 		Edit: func(_ Env, path string) error {
 			text, err := os.ReadFile(path)

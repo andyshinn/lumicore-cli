@@ -152,7 +152,7 @@ func showValue(value json.RawMessage) string {
 // EffectTimingCmd is "effect timing".
 type EffectTimingCmd struct {
 	Slug string `arg:"" help:"Name of the effect."`
-	Time Timing `arg:"" help:"Milliseconds, or default to use the time of the effect or the device again."`
+	Time Timing `arg:"" help:"Milliseconds, or default to use the time of the effect or the device again." values:"default"`
 }
 
 // Timing is a time in milliseconds, or nil for "default".

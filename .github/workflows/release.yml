@@ -1,0 +1,97 @@
+name: Release
+
+# A tag v<version> on a commit of main makes a release (§9 of docs/DESIGN.md).
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    name: Tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - &check
+        name: There is no newer version, and this one is not out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          known=$RUNNER_TEMP/known
+          gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/" --jq '.[].ref | "tag " + ltrimstr("refs/tags/")' >"$known"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | "release " + .tag_name' >>"$known"
+          go run ./scripts/release-check "$GITHUB_REF_NAME" <"$known"
+      - run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$GITHUB_REF_NAME is not on main"
+            exit 1
+          fi
+
+  ci:
+    name: CI
+    needs: tag
+    uses: ./.github/workflows/ci.yml
+
+  # Starts only if every job above succeeded. The only job that may write, so its actions are pinned to a commit.
+  publish:
+    name: Publish
+    needs: [tag, ci]
+    runs-on: ubuntu-latest
+    environment: release  # has the secret HOMEBREW_TAP_TOKEN, and the owner has to approve
+    concurrency: publish  # one version after the other, and never stopped halfway
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de  # v7.3.0
+        with:
+          version: v2.20.7  # also in mise.toml and ci.yml
+          install-only: true
+      - *check  # again, because there may be a newer tag since CI started
+      # The cask is the last step of GoReleaser, too late to find out that it cannot be written.
+      - name: The token can write to the tap
+        env:
+          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [[ -z $TOKEN ]]; then
+            echo "::error::the environment release has no secret HOMEBREW_TAP_TOKEN"
+            exit 1
+          fi
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
+          git clone -q --depth 1 https://github.com/andyshinn/homebrew-lumicore "$RUNNER_TEMP/tap"
+          git -C "$RUNNER_TEMP/tap" push --dry-run origin HEAD
+      - name: The tag has not moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)
+          if [[ $commit != "$GITHUB_SHA" ]]; then
+            echo "::error::$GITHUB_REF_NAME now points to $commit, but this run is for $GITHUB_SHA"
+            exit 1
+          fi
+      - run: docker buildx create --use
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+      # In this order: container image, release (a draft until all files are there), cask.
+      - run: goreleaser release --clean
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/andyshinn/lumicore-cli/internal/api"
 	"github.com/andyshinn/lumicore-cli/internal/output"
@@ -164,7 +165,7 @@ func (c *ProfileAddCmd) token(app *App) (api.Token, error) {
 		return "", nil
 	}
 	text, err := app.Out.Secret(app.Ctx, "Token of the device, empty for none")
-	if err != nil || text == "" {
+	if text = strings.TrimSpace(text); err != nil || text == "" {
 		return "", err
 	}
 	token, err := api.ParseToken(text)

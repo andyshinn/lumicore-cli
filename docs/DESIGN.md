@@ -1,7 +1,7 @@
 # Lumicore CLI — Design
 
 **First written:** 2026-12-27
-**Status:** C0, C1, C2, C3 and C5 are done (2026-12-27).
+**Status:** C0 to C5 are done (2026-12-27). C6 is ready, but nothing is published yet.
 **Goal:** One binary, `lumicore`, to flash, set up, control and update a Lumicore LED controller and to develop
 effects for it, for people, scripts and agents.
 
@@ -60,7 +60,8 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | `usb list` | Serial ports |
 | `usb flash`, `usb wifi`, `usb token`, `usb log`, `usb setup` | §7 |
 | `profile list`, `add <name> --host H`, `use <name>`, `delete <name>` | Devices known to the CLI (§4) |
-| `version`, `completion <shell>` | |
+| `version` | Version, commit and its date, and the firmware of the device if one is chosen |
+| `completion <bash\|zsh\|fish\|powershell>` | The completion script (§2.4) |
 
 - `config` is always the device's. The CLI's own settings are only `profile`.
 - Commands that change the light take `--transition-ms`, if the endpoint accepts it (FW §6.3).
@@ -100,6 +101,14 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 - `preset save` and `rename` look at the list and ask before they replace another preset. The device cannot do that check together with the
   change, so one that somebody saves in the same moment can still be replaced.
 
+### 2.4 Completion
+
+- It proposes commands, options and their fixed values, and names of files where a file is wanted. It never asks the device or reads the config.
+- The four scripts are short and never change with the commands: they call `lumicore __complete <word>... +<last word>`, which answers from the grammar
+  that also makes the help. So a new command is completed without more work. `__complete` is not in the help and not an interface.
+- The values come from Kong's `enum`, or from the tag `values` for those that something else checks, such as the device. Those of `values` are proposals only.
+- They were tried on 2026-12-27 in bash 3.2 and 5.3, zsh, fish and PowerShell 7.
+
 ---
 
 ## 3. Output
@@ -113,6 +122,7 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 - **Warnings with `--json`** are lines of their own on stderr, `{"warning": {"message": "..."}}`. Hints and notes for people are left out.
   `--debug` lines are plain text and start with `debug: `.
 - A command without a result of the device still prints a document, such as `{"deleted": "desk"}`.
+- `completion` always writes the script, also with `--json`. It is for the start file of a shell, where `LUMICORE_JSON=1` may be set.
 - Nothing prompts unless stdin and stderr are both terminals, and never with `--json`.
 
 | Exit code | Meaning |
@@ -120,9 +130,9 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | 0 | Done |
 | 1 | Any other error. Also: another device than the profile's answers (`wrong_device`), an answer that is not Lumicore's, a "no" to a question |
 | 2 | Wrong usage, also no host |
-| 3 | The device cannot be reached, or the port cannot be opened. Also: there is no network to look for devices in |
+| 3 | The device cannot be reached, or the port cannot be opened, or nothing answers on it. Also: there is no network to look for devices in |
 | 4 | Token missing or wrong |
-| 5 | The device refused the request, or the CLI found out before that it would, with the same `code` |
+| 5 | The device refused the request, or the CLI found out before that it would, with the same `code`. Also: the device could not join the Wi-Fi network |
 | 6 | The config was changed by someone else (412) |
 | 7 | The update was not confirmed or was rolled back, or the device does not run the new firmware for another reason |
 | 130 | Stopped with Ctrl-C. Not `effect dev`, which ends that way (§6.2) |
@@ -377,49 +387,97 @@ pinned firmware release (FW §5.8) in wazero, a WebAssembly runtime in pure Go.
 
 ### 7.1 Flashing
 
-`usb flash [--port P] [--version V | --dir D] [--erase | --keep]` uses `tinygo.org/x/espflasher` (BSD-3-Clause), v0.10.0.
+`usb flash [--port P] [--version V | --pre | --dir D] [--erase | --keep]` uses `tinygo.org/x/espflasher` (BSD-3-Clause), v0.10.0.
 
-Tried on 2026-12-26 on a classic ESP32 (Dig2Go, CH340, macOS):
+Tried on 2026-12-26 and 27 on a classic ESP32 (Dig2Go, CH340, macOS):
 
 | | Result |
 |---|---|
-| Write the 1.46 MB app image | Correct; Espressif's esptool 5.7.0 confirmed it independently |
-| Time | 100 s, against 28 s for esptool at 460800 baud. The library caps this chip at 230400 baud |
+| Write bootloader, partition table, OTA data and the 1.46 MB app image | Correct; Espressif's esptool 5.7.0 confirmed the app independently |
+| Time for all parts | 71 s, against 28 s for the app alone with esptool at 460800 baud |
+| Ctrl-C after 18 s of writing, then flashing again | Works. The board also started in between, because the same release was on it before |
+| Erase the whole chip, then `usb setup` with flash, Wi-Fi, token and profile | Works, 88 s in all. The device has a new token |
+| The same with a release that is downloaded, from a slow local server, and with LEDs | Works. The chip waited 14 s in the loader for the app image |
 | Read flash | **Not usable.** Two reads of the same data differed and gave no error. The library ignores the checksum that the chip sends. esptool failed on the same read, but reported it |
 | Cross-compile without cgo | macOS, Linux (amd64, arm64, arm) and Windows build. Only macOS was run |
 
-Not tried: ESP32-S3, erasing the chip, bootloader and partition table, Windows and Linux.
+Not tried: ESP32-S3, Windows and Linux.
 
-- The CLI never depends on reading flash.
+- The CLI never depends on reading flash. After each part it asks the chip for the MD5 of what is in the flash, and compares it with the
+  file. The library does that too, but goes on if it gets no answer.
 - All parts, offsets and flash settings come from `manifest.json`, never from constants here. Each file's SHA-256 is checked first.
-- The chip must be in the manifest, and its flash at least `min_flash_size`.
+- **Before anything is erased** the CLI checks the bytes of the parts, whatever the manifest says about them:
+  - There are exactly the four parts `bootloader`, `partition-table`, `otadata` and `app`, at places where the chip finds them. Their number and their size
+    together, at most `min_flash_size` and 32 MB, are checked before any of them is read.
+  - The headers of bootloader and app are for this chip, with the flash settings of the manifest, which the library must know for this chip.
+  - OTA data and app are in their own partitions, and no part touches another one, such as NVS or LittleFS. All partitions fit into `min_flash_size`, and that
+    into the flash of the board. A flash of unknown size is refused.
+  - It knows the chips `esp32` and `esp32s3`. Firmware for another one needs a new version of the CLI.
+  - This is about the partition table of the release. What table is on the board now is not known (`--keep`).
+- **The board must stay the same.** The library opens the port again when it is gone after a reset, and could take that of another board. So it only gets
+  to know the chosen port, and with another name, or on Linux and Windows with another USB ID or serial number, it is refused (`port_changed`). macOS only has the name.
+- **Boards that cannot be flashed at once:** those whose running program uses the USB-OTG of the chip (vendor `303a`, product other than `1001`). They come back under another
+  port after a reset, which nobody can tell from another board. Hold BOOT, press RESET, and choose the port that appears then. (Not tried)
 - The library rewrites the flash size in image headers to the detected one. The CLI passes the manifest's settings
   explicitly, so that what is written is what was released.
-- `--dir` takes a folder with the files of a release, as `scripts/release.py` makes them.
+- It installs the latest release, or with `--version`, `--pre` another one, as `device update` (§5.4). `--dir` takes a folder with the files of
+  a release, as `scripts/release.py` makes them. The release is looked for before the board is touched. Its files are downloaded when the chip is known, and
+  all of them are there and checked before anything is erased. The checks of the parts above are the same for each source.
 - **Erase or keep.** Other firmware can leave a file system that Lumicore cannot use (FW §5.4). `--keep` keeps Wi-Fi, token and
-  settings. With neither, the CLI asks in a terminal and stops in a script.
-- The speed is looked at after the first version works, ideally as a change to the library.
+  settings. With neither, the CLI asks in a terminal and stops in a script. `--erase` in a script also needs `--yes`.
+- The result has the `id` of the device, which the chip knows without firmware.
+- **Speed.** At 115200 baud the chip is found in 7 s, of which 6 s are a question that a classic ESP32 does not answer. The 1.0 MB of compressed app then
+  take 60 s: 44 s on the wire, 6 s of fixed pauses, one ms for each 256 bytes, and the rest is the flash. The library caps the classic ESP32 at 230400
+  baud, because the chip loses bytes that arrive while it writes, and there is no option for that. Starting at 460800 baud, which would go around the cap,
+  does not work: the chip does not answer. So only a change to the library can help, an option for the cap.
 
 ### 7.2 Ports
 
-- With one candidate port, `--port` or `LUMICORE_PORT` is not needed. With several, the CLI lists them and stops.
-- Without cgo, macOS gives port names but no USB vendor IDs. The list there goes by name (`usbserial`, `usbmodem`, `wchusbserial`).
-- S3 boards with only native USB disappear and return on a reset. The CLI waits for them. (unverified)
-- On Linux, a permission error names the `dialout` or `uucp` group.
+- With one candidate port, `--port` or `LUMICORE_PORT` is not needed. With several, the CLI lists them and stops with exit code 2.
+- `--host`, `--profile` and `--token-file` are errors with `usb` commands, because the board on the port can be another device. The env variables
+  for these are ignored.
+- Without cgo, macOS gives port names but no USB vendor IDs. The list there goes by name (`usbserial`, `usbmodem`, `wchusbserial`, `SLAB_USBtoUART`).
+- Opening a port does not reset the board. For that both control lines are turned off in one step. (pyserial does it one after the other, and resets it.)
+- S3 boards with only native USB disappear and return on a reset. The CLI waits up to 10 s for them. On macOS it cannot tell such a port from a USB chip, so
+  for `usbmodem` ports the library tries both ways to reset. (unverified)
+- On Linux, a permission error names the `dialout` or `uucp` group. (unverified)
 
 ### 7.3 Wi-Fi and token
 
 - `usb wifi [--ssid S]` joins through Improv: scan, choose, connect, and print the address. The password is asked for, or comes from
-  `LUMICORE_WIFI_PASSWORD` or stdin. It has no flag, and is never logged or stored.
-- `usb token` prints the token. It resets the board and reads the line `API token: ` (FW §6), or with `--no-reset` waits for a long
+  `LUMICORE_WIFI_PASSWORD` or stdin. It has no flag, and is never logged or stored. For a network without a password a script sends an
+  empty line; no line at all is an error.
+- If nothing answers, `usb wifi` resets the board once. Firmware that has Improv but is not Lumicore is refused.
+- With a wrong password the device keeps the network that it had. In a terminal the CLI asks again, three times in all.
+- `usb token` prints the token. It resets the board and reads the line `API token: ` (FW §6), or with `--no-reset` waits a minute for a long
   press of the button. The token is the only thing on stdout.
-- `usb log` shows the serial log, with the token hidden unless `--show-token` is given.
+- `usb log` shows the serial log, with the token hidden unless `--show-token` is given. `--reset` shows it from the start. The first line is left out
+  if its start is missing, because it could be the end of a token. Also hidden is any other hex number of 24 digits or more, in case the
+  text before the token is damaged.
 - **`usb setup`** does all of it: flash, Wi-Fi, token, a profile with host, `id` and token, and the LEDs. Each step can be
-  skipped, and a failure says which command goes on from there.
-  - **LEDs:** pixel type, data pin, LED count and colour order, with the device's current values as defaults. They are sent as in
-    §5.3, followed by a restart. The device checks the pins, and its error leads back to the question.
-  - Without a terminal the values come from `--pixel-type`, `--data-pin`, `--led-count` and `--color-order`. What is not given stays
-    as it is.
+  left out with `--skip flash,wifi,profile,leds`, and a failure says which command goes on from there.
+  - What can be asked before the work starts is asked then: the name of the profile, and erase or keep. In a script everything that is missing is
+    an error before the board is touched.
+  - **The password only goes to the same board.** When the port is opened again after the loader, its USB ID and serial number must be those from the start,
+    if the system tells them. That is not so on macOS, and USB chips such as the CH340 often have no serial number. So the CLI also compares the `id` from the chip with
+    the address that ESP-IDF writes into the log (`wifi:mode : sta (...)`, also written by an erased classic ESP32). What remains: without a USB ID or serial number, and if that line was missed,
+    a board that takes the same port name within these seconds, and runs Lumicore, would get the password. The token is safe also then.
+  - After flashing it does not reset the board, because the first start makes the file system. It waits up to a minute for an answer, and takes the token from the
+    line that comes 10 s after the start. The port can be gone for up to 10 s.
+  - The `id` from the chip must be the one at the new address before that gets the token. The firmware does not tell its `id` on the port, so with
+    `--skip flash` the CLI asks the chip through its loader, which restarts the device.
+  - As with `profile add`, the new profile is not made the default.
+  - **LEDs:** pixel type, data pin, LED count and color order, from `--pixel-type`, `--data-pin`, `--clock-pin`, `--led-count` and `--color-order`. In a terminal those
+    that are missing are asked for, with the device's current values as defaults. That is at the end, because only the device knows them. In a script they stay as
+    they are, and without any of these options the step does nothing.
+  - They are sent as in §5.3, followed by a restart if the device wants one. They are sent also without a difference, because the answer says whether an earlier change
+    still waits for a restart.
+  - The device checks the values. In a terminal its error leads back to the question, and the clock pin is only asked for then, because
+    only `apa102` needs one. If the device names another use of the same pin, such as `relays[0].pin` or `button_pin`, the pin of the LEDs is asked for again, not the other.
+    In a script it is an error with exit code 5, and the command to go on has `VALUE` for that field. The profile is stored then.
+  - Before anything is erased the CLI finds what is wrong for each firmware and chip: no number, a pin below 0, no LEDs, or a color order that is not r, g and b
+    once each. Which types and pins there are, only the device knows, so an unknown type is found at the end.
+  - This step needs the token, so it reads that and the `id` also with `--skip profile`.
 
 ---
 
@@ -436,6 +494,7 @@ internal/release/    firmware releases: download, checksums, cache
 internal/discover/   mDNS: devices and .local names. Used by cli and api
 internal/serial/     ports, Improv, token line
 internal/flash/      wrapper around espflasher
+internal/usbtest/    fake board on a serial port for tests
 ```
 
 - `internal/cli` contains no HTTP or serial code; the other packages print nothing.
@@ -449,8 +508,11 @@ internal/flash/      wrapper around espflasher
 - `internal/release/releasetest` makes images and releases, and serves them at the addresses of GitHub.
 - `LUMICORE_TEST_HOST=<address> go test ./internal/apitest` sends the same requests to a real device, to check that the fake one still behaves like it.
   A config that must be refused goes there with an `If-Match` that never fits, so that it is not saved even if the device takes it.
-- Golden files for help, text and JSON output of each command.
+- Golden files for help, text and JSON output of each command. The commands in the README must exist.
+- `scripts/install` runs `install.sh` against a server with made-up releases, also cut off at many places, on macOS and Linux.
+- `scripts/test-packages.sh` installs a snapshot in containers: `.deb`, `.rpm`, image, and the script with curl and with BusyBox.
 - Improv and the token line are tested on recorded bytes, with a made-up token.
+- `internal/usbtest` is a board on a port that takes the place of the library's loader and port, so the `usb` commands run in tests without one.
 - `scripts/device-test.sh` runs the built binary against a real board. It restores state and config afterwards. Of the config it
   only changes `led_count`, never a pin, and it puts it back only if nobody else has changed it. The cleanup is done by
   `scripts/put-back`, which checks the `id` of the device on the same connection before each change. With an app image it also tests
@@ -466,15 +528,39 @@ A tag `v<version>` runs GoReleaser. CLI versions are independent of firmware ver
 
 | Platform | Files |
 |---|---|
-| macOS arm64, amd64 | `.tar.gz`, Homebrew tap |
+| macOS arm64, amd64 | `.tar.gz`, Homebrew tap, install script |
 | Linux amd64, arm64, armv7 | `.tar.gz`, `.deb`, `.rpm`, container image on GHCR (no armv7), install script |
 | Windows amd64 | `.zip` with `lumicore.exe` |
 
+- The archives have the completions, the licenses and the README. The packages and the cask install the completions, the install script only the program.
+- `mise run snapshot` makes all of it in `dist` without publishing, and `mise run packages` also installs it in containers.
 - GoReleaser has deprecated Homebrew formulas for prebuilt binaries, so the tap, `andyshinn/homebrew-lumicore`, has a cask.
-- **macOS builds are not signed.** The cask removes the quarantine mark after the install, as GoReleaser documents. The install
+  It is only for macOS: on Linux there are the packages and the script. It is not changed by a pre-release.
+- **macOS builds are not signed.** The cask removes the quarantine mark after the install, with an `install_steps` hook as GoReleaser documents. The install
   script does not set it. A file downloaded with a browser is blocked at first, which the README explains.
-- The install script checks the SHA-256 and installs to `~/.local/bin` without `sudo`, unless told otherwise.
-- The container is for network commands. mDNS and USB do not work in it without extra options.
+- **`install.sh`** is a file of each release and is run from `releases/latest/download`, so that it fits to the files. It takes the version from the names in
+  `checksums.txt`, checks the SHA-256, and tries the program before it replaces an old one. It installs to `~/.local/bin` without `sudo`, unless told otherwise with
+  `--dir`, and `--version` chooses another version. All of it is between `{` and `}`, so that a script that is cut off does nothing.
+  Its address is fixed, and no variable changes it.
+  The checksums come from the same place as the files: they find a broken download, not somebody who can change the release.
+- The container is for network commands. mDNS and USB do not work in it without extra options. Its base has the certificates for downloads and a user without rights.
+- **Licenses.** `scripts/licenses` collects those of everything that is linked, for all platforms together, and of Go itself. It fails, also in CI, for a module without a
+  license or with a text that nobody has read. `reviewed.txt` has a fingerprint of each text that somebody has, without the years of the copyright.
+  So a new dependency, or one with another text, needs a look at its license. The error has the line to add. What a module contains without saying so is listed there by hand: the stub of
+  `espflasher`, which Espressif has under MIT or Apache 2.0.
+- **The workflow** (`release.yml`) refuses a tag that is not `v<version>`, not on `main`, or older than another stable tag. It then runs all of CI, which also makes a snapshot and installs it in
+  containers. Only if all of that passes, and the token can write to the tap, the job that publishes goes on: container image, GitHub release (a draft
+  until all files are there), cask. These three cannot be done at once:
+  - **If it fails before the GitHub release is out**, the run can be started again. It is the same commit, so at most the image is replaced by one with the same program.
+    A draft that is left over must be deleted by hand. If the code has to change, release the next version.
+  - **If the GitHub release is out**, a second run is refused. Release the next version.
+  - Versions are published one after the other, and tags are compared again just before. Otherwise `latest`, the cask and the install script could go back to an older
+    version. Tags count, and not only releases, because a version that failed halfway may have moved some of them. So there are no fixes for older versions.
+- **Token for the tap:** the token of a workflow only works in its own repository. `HOMEBREW_TAP_TOKEN` is a fine-grained personal access token, only for the repository
+  `andyshinn/homebrew-lumicore`, with "Contents: read and write" and nothing else. It expires, after a year at most.
+- **Who can release** is decided by the settings of the repository, not by the workflow: a tag brings its own workflow, which could leave out all checks. So the token is a secret of
+  the environment `release`, which only takes tags `v*` and **needs the approval of the owner** for each run. A tag ruleset for `v*` lets only the owner create, move and delete them.
+  Before approving, look that the tag is on `main` and that CI has passed.
 - `lumicore version` also shows the firmware of the device if a host is set. If that does not answer, it is only a warning. A wrong choice of the device is an error. The oldest supported firmware is the first
   release. If an endpoint is missing, the error says that the firmware does not have the function, instead of showing a bare 404.
 
@@ -501,7 +587,6 @@ Each ends in something that can be shown. C0 comes first and alone. C1 to C5 the
 - C0 registers every noun and leaves a stub file for each, so later threads rarely touch the same lines. `effect` and `device` are shared, so
   each of their verbs is registered too. A stub leaves the help and its `Stub` field at the same time, so nobody edits `cli.go`.
 - `effect.go` is C1's. C2 uses `effect_dev.go` and `effect_files.go`. `device.go` is C0's, and C3 and C5 add their own files.
-- C4 starts with `--dir` and adds downloads and the LED step of `usb setup` when C3 is merged.
 - Only one thread can use a board at a time. C1, C2 and C5 need it briefly; C3 and C4 longest.
 - A change in `api` or `output` that others need goes to `main` first, as its own small branch.
 

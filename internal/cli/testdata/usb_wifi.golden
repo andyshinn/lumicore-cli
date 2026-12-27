@@ -1,0 +1,10 @@
+$ lumicore usb wifi --ssid Example
+The device is in the network Example now, at 192.0.2.10
+--- stderr
+Using the port /dev/cu.usbserial-lumicore-test
+Connecting to Example
+$ lumicore usb wifi --ssid Example --json
+{
+  "ssid": "Example",
+  "host": "192.0.2.10"
+}

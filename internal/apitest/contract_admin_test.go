@@ -62,6 +62,12 @@ func TestAdminContract(t *testing.T) {
 	relay := func(fields string) string {
 		return with(map[string]any{"relays": json.RawMessage(`[{` + fields + `}]`)})
 	}
+	pins := func(pixelType string, clock, relay, button int) string { // the data pin is 16
+		return with(map[string]any{
+			"pixel_type": pixelType, "data_pin": 16, "clock_pin": clock, "button_pin": button,
+			"relays": []map[string]any{{"name": "x", "pin": relay}},
+		})
+	}
 	never := map[string]string{"If-Match": `"0123456789abcdef"`}
 	if tag == never["If-Match"] {
 		t.Fatal("the config has the ETag that must not fit")
@@ -98,6 +104,16 @@ func TestAdminContract(t *testing.T) {
 		{"pixel type", "PUT", "/config", never, with(map[string]any{"pixel_type": "x"}), 400, "invalid_value", "pixel_type"},
 		{"white", "PUT", "/config", never, with(map[string]any{"white_position": "x"}), 400, "invalid_value", "white_position"},
 		{"pin", "PUT", "/config", never, with(map[string]any{"data_pin": 24}), 400, "invalid_value", "data_pin"},
+		{"clock pin", "PUT", "/config", never, pins("apa102", -1, 13, 14), 400, "invalid_value", "clock_pin"},
+		{"clock and data", "PUT", "/config", never, pins("apa102", 16, 13, 14), 400, "invalid_value", "clock_pin"},
+		{"relay and data", "PUT", "/config", never, pins("ws2812", -1, 16, 14), 400, "invalid_value", "relays[0].pin"},
+		{"relay and clock", "PUT", "/config", never, pins("apa102", 13, 13, 14), 400, "invalid_value", "relays[0].pin"},
+		{"unused clock", "PUT", "/config", never, pins("ws2812", 13, 13, 14), 412, "config_changed", nil},
+		{"button and data", "PUT", "/config", never, pins("ws2812", -1, 13, 16), 400, "invalid_value", "button_pin"},
+		{"button and clock", "PUT", "/config", never, pins("apa102", 14, 13, 14), 400, "invalid_value", "button_pin"},
+		{"button and relay", "PUT", "/config", never, pins("ws2812", -1, 13, 13), 400, "invalid_value", "button_pin"},
+		{"button and log", "PUT", "/config", never, pins("ws2812", -1, 13, 3), 400, "invalid_value", "button_pin"},
+		{"input only button", "PUT", "/config", never, pins("ws2812", -1, 13, 34), 412, "config_changed", nil},
 		{"relays", "PUT", "/config", never, with(map[string]any{"relays": 1}), 400, "invalid_type", "relays"},
 		{"relay", "PUT", "/config", never, with(map[string]any{"relays": []int{1}}), 400, "invalid_type", "relays[0]"},
 		{"relay pin", "PUT", "/config", never, relay(`"name":"x"`), 400, "missing_key", "relays[0].pin"},

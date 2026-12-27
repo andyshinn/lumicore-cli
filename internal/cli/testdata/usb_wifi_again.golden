@@ -1,0 +1,15 @@
+Using the port /dev/cu.usbserial-lumicore-test
+Looking for networks
+  1  Example (-50 dBm)
+  2  Café \x1b[31m (-70 dBm, no password)
+  3  Far (-80 dBm)
+Number or name of the network: Password of Nope, empty for none: 
+Connecting to Nope
+The device could not connect. The password can be wrong, or the network is not at 2.4 GHz.
+Looking for networks
+  1  Example (-50 dBm)
+  2  Café \x1b[31m (-70 dBm, no password)
+  3  Far (-80 dBm)
+Number or name of the network: Password of Example, empty for none: 
+Connecting to Example
+The device is in the network Example now, at 192.0.2.10

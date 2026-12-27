@@ -7,9 +7,11 @@ import (
 	"net/http"
 
 	"github.com/andyshinn/lumicore-cli/internal/api"
+	"github.com/andyshinn/lumicore-cli/internal/flash"
 	"github.com/andyshinn/lumicore-cli/internal/output"
 	"github.com/andyshinn/lumicore-cli/internal/profile"
 	"github.com/andyshinn/lumicore-cli/internal/release"
+	"github.com/andyshinn/lumicore-cli/internal/serial"
 )
 
 const tokenHint = "Give it with --token-file or LUMICORE_TOKEN, or store it with: lumicore profile add"
@@ -22,6 +24,8 @@ func explain(err error) *output.Error {
 	var wrongDevice *api.WrongDeviceError
 	var badAnswer *api.AnswerError
 	var choice *profile.Error
+	var onSerial *serial.Error
+	var flashing *flash.Error
 	var firmware *release.Error
 	switch {
 	case errors.As(err, &done):
@@ -63,6 +67,26 @@ func explain(err error) *output.Error {
 			exit = output.ExitToken
 		}
 		return &output.Error{Exit: exit, Code: choice.Code, Message: choice.Message, Hint: choice.Hint}
+	case errors.As(err, &onSerial):
+		exit := output.ExitUnreachable
+		switch onSerial.Code {
+		case "too_long":
+			exit = output.ExitUsage
+		case "improv_error", "scan_failed":
+			exit = output.ExitRefused
+		}
+		return &output.Error{Exit: exit, Code: onSerial.Code, Message: onSerial.Message, Hint: onSerial.Hint}
+	case errors.Is(err, serial.ErrNotJoined):
+		return &output.Error{
+			Exit: output.ExitRefused, Code: "wifi_failed", Message: err.Error(),
+			Hint: "Check the name and the password. The device only sees networks at 2.4 GHz.",
+		}
+	case errors.As(err, &flashing):
+		exit := output.ExitError
+		if flashing.Code == "no_bootloader" {
+			exit = output.ExitUnreachable
+		}
+		return &output.Error{Exit: exit, Code: flashing.Code, Message: flashing.Message, Hint: flashing.Hint}
 	}
 	return &output.Error{Exit: output.ExitError, Code: "error", Message: err.Error()}
 }

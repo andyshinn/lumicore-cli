@@ -163,6 +163,24 @@ func TestConfirm(t *testing.T) {
 	}
 }
 
+func TestAsk(t *testing.T) {
+	for input, want := range map[string]string{"desk\n": "desk", " a b \r\n": "a b", "\n": "first", "end": "end"} {
+		var b buffers
+		got, err := New(terminal(&b, input), false).Ask(t.Context(), "Name\x1b", "first")
+		if err != nil || got != want || b.err.String() != `Name\x1b [first]: ` {
+			t.Errorf("%q: got %q, %v, %q", input, got, err, b.err.String())
+		}
+	}
+	var b buffers
+	var e *Error
+	if _, err := New(terminal(&b, ""), false).Ask(t.Context(), "Name", "first"); !errors.As(err, &e) || e.Code != "canceled" || strings.Contains(e.Message, "nothing") {
+		t.Errorf("at the end of the input: %v", err)
+	}
+	if _, err := New(pipe(&b), false).Ask(t.Context(), "Name", ""); !errors.As(err, &e) || e.Exit != ExitUsage {
+		t.Errorf("in a pipe: %v", err)
+	}
+}
+
 func TestConfirmIsInterrupted(t *testing.T) {
 	var b buffers
 	s := terminal(&b, "")

@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:  # release.yml
 
 permissions:
   contents: read
@@ -22,7 +23,10 @@ jobs:
       - uses: golangci/golangci-lint-action@v10
         with:
           version: v2.16.0  # also in mise.toml
-      - run: shellcheck scripts/*.sh
+      - run: shellcheck install.sh scripts/*.sh
+      - run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12  # also in mise.toml
+      - name: Everything that is linked has a license that we know
+        run: go run ./scripts/licenses > /dev/null
 
   test:
     name: Test (${{ matrix.os }})
@@ -51,3 +55,30 @@ jobs:
         with:
           go-version-file: go.mod
       - run: scripts/cross-build.sh
+
+  packages:
+    name: Packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # GoReleaser wants the tags
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: docker buildx create --use
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: v2.20.7  # also in mise.toml and release.yml
+          args: release --snapshot --clean
+      - run: scripts/test-packages.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: snapshot
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.deb
+            dist/*.rpm
+            dist/checksums.txt
+            dist/homebrew/Casks/lumicore.rb

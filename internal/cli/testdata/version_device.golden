@@ -1,9 +1,12 @@
 $ lumicore version
 lumicore 1.2.3 (OS/ARCH)
+commit 0123456789abcdef0123456789abcdef01234567, 2027-01-02T03:04:05Z
 firmware 0.1.0 (192.0.2.10:8080)
 $ lumicore version --json
 {
   "version": "1.2.3",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "date": "2027-01-02T03:04:05Z",
   "platform": "OS/ARCH",
   "device": {
     "host": "192.0.2.10:8080",
