@@ -2,7 +2,6 @@ package apitest
 
 import (
 	"encoding/json"
-	"io"
 	"maps"
 	"net/http"
 	"os"
@@ -12,7 +11,9 @@ import (
 )
 
 // TestAdminContract is TestContract for the config, restart and update. With a real device it needs
-// LUMICORE_TOKEN for most of it. Everything that is sent is refused, or the config that the device has.
+// LUMICORE_TOKEN for most of it. Everything that is sent is refused, or the config that the device has: the
+// device checks the values first and If-Match then. So the bad ones have an If-Match that never fits, and one
+// that is taken by mistake gets a 412 and is not saved. Nobody wants another pin on a real board.
 func TestAdminContract(t *testing.T) {
 	host, token := os.Getenv("LUMICORE_TEST_HOST"), os.Getenv("LUMICORE_TOKEN")
 	if host == "" {
@@ -20,26 +21,14 @@ func TestAdminContract(t *testing.T) {
 	}
 	send := func(method, path, token string, header map[string]string, body string) (int, http.Header, string) {
 		t.Helper()
-		req, err := http.NewRequest(method, "http://"+host+"/api/v1"+path, strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
+		all := http.Header{}
 		for name, value := range header {
-			req.Header[name] = []string{value}
+			all[name] = []string{value}
 		}
 		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
+			all.Set("Authorization", "Bearer "+token)
 		}
-		answer, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = answer.Body.Close() }()
-		text, err := io.ReadAll(answer.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return answer.StatusCode, answer.Header, string(text)
+		return exchange(t, host, method, path, all, body)
 	}
 
 	status, header, original := send("GET", "/config", "", nil, "")
@@ -73,6 +62,15 @@ func TestAdminContract(t *testing.T) {
 	relay := func(fields string) string {
 		return with(map[string]any{"relays": json.RawMessage(`[{` + fields + `}]`)})
 	}
+	never := map[string]string{"If-Match": `"0123456789abcdef"`}
+	if tag == never["If-Match"] {
+		t.Fatal("the config has the ETag that must not fit")
+	}
+	t.Cleanup(func() {
+		if _, _, now := send("GET", "/config", "", nil, ""); now != original {
+			t.Errorf("the config was changed to %s, it was %s", now, original)
+		}
+	})
 	match := func(tag string) map[string]string { return map[string]string{"If-Match": tag} }
 	tests := []struct {
 		name, method, path string
@@ -90,24 +88,24 @@ func TestAdminContract(t *testing.T) {
 		{"old", "PUT", "/config", match(`"0123456789abcdef"`), original, 412, "config_changed", nil},
 		{"weak", "PUT", "/config", match("W/" + tag), original, 412, "config_changed", nil},
 		{"empty tag", "PUT", "/config", match(""), original, 412, "config_changed", nil},
-		{"bad and old", "PUT", "/config", match(`"x"`), with(map[string]any{"led_count": 0}), 400, "out_of_range", "led_count"},
-		{"missing", "PUT", "/config", nil, with(map[string]any{"led_count": nil}), 400, "missing_key", "led_count"},
-		{"unknown", "PUT", "/config", nil, with(map[string]any{"leds": 1}), 400, "unknown_key", "leds"},
-		{"type", "PUT", "/config", nil, with(map[string]any{"led_count": "60"}), 400, "invalid_type", "led_count"},
-		{"text", "PUT", "/config", nil, with(map[string]any{"hostname": 1}), 400, "invalid_type", "hostname"},
-		{"name", "PUT", "/config", nil, with(map[string]any{"device_name": ""}), 400, "invalid_value", "device_name"},
-		{"hostname", "PUT", "/config", nil, with(map[string]any{"hostname": "a b"}), 400, "invalid_value", "hostname"},
-		{"pixel type", "PUT", "/config", nil, with(map[string]any{"pixel_type": "x"}), 400, "invalid_value", "pixel_type"},
-		{"white", "PUT", "/config", nil, with(map[string]any{"white_position": "x"}), 400, "invalid_value", "white_position"},
-		{"pin", "PUT", "/config", nil, with(map[string]any{"data_pin": 6}), 400, "invalid_value", "data_pin"},
-		{"relays", "PUT", "/config", nil, with(map[string]any{"relays": 1}), 400, "invalid_type", "relays"},
-		{"relay", "PUT", "/config", nil, with(map[string]any{"relays": []int{1}}), 400, "invalid_type", "relays[0]"},
-		{"relay pin", "PUT", "/config", nil, relay(`"name":"x"`), 400, "missing_key", "relays[0].pin"},
-		{"relay flash", "PUT", "/config", nil, relay(`"name":"x","pin":6`), 400, "invalid_value", "relays[0].pin"},
-		{"relay mode", "PUT", "/config", nil, relay(`"name":"x","pin":13,"settle_ms":1`), 400, "wrong_mode", "relays[0].settle_ms"},
-		{"relay key", "PUT", "/config", nil, relay(`"name":"x","pin":13,"x":1`), 400, "unknown_key", "relays[0].x"},
-		{"empty", "PUT", "/config", nil, "", 400, "empty_body", nil},
-		{"long", "PUT", "/config", nil, strings.Repeat(" ", 4097), 413, "body_too_large", nil},
+		{"bad and old", "PUT", "/config", never, with(map[string]any{"led_count": 0}), 400, "out_of_range", "led_count"},
+		{"missing", "PUT", "/config", never, with(map[string]any{"led_count": nil}), 400, "missing_key", "led_count"},
+		{"unknown", "PUT", "/config", never, with(map[string]any{"leds": 1}), 400, "unknown_key", "leds"},
+		{"type", "PUT", "/config", never, with(map[string]any{"led_count": "60"}), 400, "invalid_type", "led_count"},
+		{"text", "PUT", "/config", never, with(map[string]any{"hostname": 1}), 400, "invalid_type", "hostname"},
+		{"name", "PUT", "/config", never, with(map[string]any{"device_name": ""}), 400, "invalid_value", "device_name"},
+		{"hostname", "PUT", "/config", never, with(map[string]any{"hostname": "a b"}), 400, "invalid_value", "hostname"},
+		{"pixel type", "PUT", "/config", never, with(map[string]any{"pixel_type": "x"}), 400, "invalid_value", "pixel_type"},
+		{"white", "PUT", "/config", never, with(map[string]any{"white_position": "x"}), 400, "invalid_value", "white_position"},
+		{"pin", "PUT", "/config", never, with(map[string]any{"data_pin": 24}), 400, "invalid_value", "data_pin"},
+		{"relays", "PUT", "/config", never, with(map[string]any{"relays": 1}), 400, "invalid_type", "relays"},
+		{"relay", "PUT", "/config", never, with(map[string]any{"relays": []int{1}}), 400, "invalid_type", "relays[0]"},
+		{"relay pin", "PUT", "/config", never, relay(`"name":"x"`), 400, "missing_key", "relays[0].pin"},
+		{"relay flash", "PUT", "/config", never, relay(`"name":"x","pin":24`), 400, "invalid_value", "relays[0].pin"},
+		{"relay mode", "PUT", "/config", never, relay(`"name":"x","pin":13,"settle_ms":1`), 400, "wrong_mode", "relays[0].settle_ms"},
+		{"relay key", "PUT", "/config", never, relay(`"name":"x","pin":13,"x":1`), 400, "unknown_key", "relays[0].x"},
+		{"empty", "PUT", "/config", never, "", 400, "empty_body", nil},
+		{"long", "PUT", "/config", never, strings.Repeat(" ", 4097), 413, "body_too_large", nil},
 		{"no image", "POST", "/ota", nil, "", 400, "empty_body", nil},
 		{"text", "POST", "/ota", nil, "not firmware", 400, "not_firmware", nil},
 	}

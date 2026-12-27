@@ -1,7 +1,7 @@
 package apitest
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestContract sends requests and checks the answers. With LUMICORE_TEST_HOST it does the same with a
@@ -134,26 +135,64 @@ func shape(t *testing.T, object string) any {
 
 func request(t *testing.T, host, method, path, auth, body string) (int, string) {
 	t.Helper()
-	req, err := http.NewRequest(method, "http://"+host+"/api/v1"+path, bytes.NewReader([]byte(body)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	header := http.Header{}
 	if auth != "" {
-		req.Header.Set("Authorization", auth)
+		header.Set("Authorization", auth)
 	}
-	answer, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = answer.Body.Close() }()
-	if answer.Header.Get("Access-Control-Allow-Origin") != "*" {
+	status, header, text := exchange(t, host, method, path, header, body)
+	if header.Get("Access-Control-Allow-Origin") != "*" {
 		t.Error("no CORS header")
 	}
-	text, err := io.ReadAll(answer.Body)
-	if err != nil {
-		t.Fatal(err)
+	return status, text
+}
+
+// direct is for requests that can have the token of a real device: no proxy sees it. It is used without an
+// http.Client, so that nothing follows a redirect.
+var direct = &http.Transport{Proxy: nil, MaxConnsPerHost: 1}
+
+// exchange sends one request. The token is never in what it returns or prints.
+func exchange(t *testing.T, host, method, path string, header http.Header, body string) (int, http.Header, string) {
+	t.Helper()
+	secret := strings.TrimPrefix(header.Get("Authorization"), "Bearer ")
+	redact := func(text string) string {
+		if secret == "" {
+			return text
+		}
+		return strings.ReplaceAll(text, secret, "[hidden]")
 	}
-	return answer.StatusCode, string(text)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second) // also in Cleanup
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+host+"/api/v1"+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(redact(err.Error()))
+	}
+	req.Header = header
+	answer, err := direct.RoundTrip(req)
+	if err != nil {
+		t.Fatal(redact(err.Error()))
+	}
+	defer func() { _ = answer.Body.Close() }()
+	text, err := io.ReadAll(io.LimitReader(answer.Body, 1<<20))
+	if err != nil {
+		t.Fatal(redact(err.Error()))
+	}
+	if answer.StatusCode >= 300 && answer.StatusCode < 400 {
+		t.Fatalf("%s %s: a redirect", method, path)
+	}
+	return answer.StatusCode, answer.Header, redact(string(text))
+}
+
+func TestExchangeKeepsTheToken(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	if direct.Proxy != nil {
+		t.Error("there is a proxy")
+	}
+	d := New(t)
+	d.Next(Answer(http.StatusOK, nil, `{"x":"`+Token+`"}`))
+	_, _, text := exchange(t, d.Host(), "GET", "/state", http.Header{"Authorization": {"Bearer " + Token}}, "")
+	if text != `{"x":"[hidden]"}` {
+		t.Errorf("got %s", text)
+	}
 }
 
 func TestTokenIsAccepted(t *testing.T) {
