@@ -23,16 +23,17 @@ func saveFile(app *App, path string, content []byte) error {
 		_, err := w.Write(content)
 		return err
 	}
+	// Such as a device or a pipe, maybe behind a link. Reading it could wait forever, and writing do damage.
+	// Before OpenFile, which has another error for a folder on Windows.
+	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
+		return output.Usage("%s is not a regular file", path)
+	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err == nil {
 		return finish(file, write)
 	}
 	if !errors.Is(err, fs.ErrExist) {
 		return err
-	}
-	// Such as a device or a pipe, maybe behind a link. Reading it could wait forever, and writing do damage.
-	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
-		return output.Usage("%s is not a regular file", path)
 	}
 	old, err := os.ReadFile(path)
 	if err != nil {
