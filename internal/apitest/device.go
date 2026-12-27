@@ -46,6 +46,11 @@ type Device struct {
 	// C2: live scripts
 
 	// C3: config, restart, update
+
+	Config Config
+	// NewFirmware is what firmware from POST /ota does after its start.
+	NewFirmware Firmware
+	power       power
 }
 
 // Request is one that the device got.
@@ -67,6 +72,11 @@ func New(t testing.TB) *Device {
 	d.routes = append(d.routes, infoRoutes()...)
 
 	d.routes = append(d.routes, stateRoutes()...)
+
+	d.Config = newConfig()
+	d.power = newPower(d)
+	d.routes = append(d.routes, configRoutes()...)
+	d.routes = append(d.routes, updateRoutes()...)
 
 	d.server = httptest.NewServer(http.HandlerFunc(d.serve))
 	t.Cleanup(d.server.Close)
@@ -198,6 +208,9 @@ func (d *Device) serve(w http.ResponseWriter, in *http.Request) {
 		if fault(w, r) {
 			return
 		}
+	}
+	if d.off() {
+		panic(http.ErrAbortHandler)
 	}
 	if !strings.HasPrefix(path, basePath+"/") {
 		write(w, failure(http.StatusNotFound, "not_found", "no such resource"))

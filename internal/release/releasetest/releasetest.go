@@ -25,11 +25,12 @@ const (
 )
 
 // Image makes an app image that the fake device takes. build has 16 hex digits, as in GET /info.
-func Image(chip uint16, build string) []byte {
+func Image(chip uint16, version, build string) []byte {
 	image := make([]byte, 20000)
 	image[0], image[23] = 0xe9, 1
 	binary.LittleEndian.PutUint16(image[12:], chip)
 	copy(image[32:], []byte{0x32, 0x54, 0xcd, 0xab})
+	copy(image[32+16:], version)
 	copy(image[32+48:], "lumicore")
 	hash, err := hex.DecodeString(build)
 	if err != nil {
@@ -57,7 +58,7 @@ func New(version, build string) Release {
 			{release.Bootloader, 0x1000, []byte("bootloader " + name)},
 			{release.PartitionTable, 0x8000, []byte("partitions " + name)},
 			{release.OTAData, 0x10000, []byte("otadata " + name)},
-			{release.App, 0x20000, Image(number, build)},
+			{release.App, 0x20000, Image(number, version, build)},
 		} {
 			file := r.add("lumicore-"+name+"-"+part.kind+".bin", part.data)
 			chip.Files = append(chip.Files, release.Part{File: file, Kind: part.kind, Offset: part.offset})

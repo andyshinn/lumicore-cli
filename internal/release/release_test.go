@@ -242,11 +242,11 @@ func TestNoRedirectToHTTP(t *testing.T) {
 }
 
 func TestParseImage(t *testing.T) {
-	image, err := release.ParseImage(releasetest.Image(releasetest.ESP32S3, build))
+	image, err := release.ParseImage(releasetest.Image(releasetest.ESP32S3, "0.2.0", build))
 	if err != nil || image != (release.Image{Chip: "esp32s3", Project: "lumicore", Build: build}) {
 		t.Errorf("got %+v, %v", image, err)
 	}
-	bootloader := releasetest.Image(0, build)
+	bootloader := releasetest.Image(releasetest.ESP32, "0.2.0", build)
 	bootloader[32] = 0
 	for _, bad := range [][]byte{nil, []byte("text"), make([]byte, 5000), bootloader} {
 		if _, err := release.ParseImage(bad); err == nil {
