@@ -61,6 +61,7 @@ LUMICORE_TEST_HOST=<address> go test -count=1 ./internal/apitest    # is the fak
 - `Out.Result` once per command: stdout has the result and nothing else. Give it the device's `Raw`, so that no field is lost.
   Commands that run on use `Out.Event`. `Note`, `Warn` and `Progress` go to stderr.
 - `Text` and the messages escape what they get, so pass texts of the device as they are. Never write to stdout or stderr around `output`.
+- `Out.File` is for a file of the device on stdout. An error in a file has `Located: true`, so that it starts with `file:line:`.
 - Return errors as they are; `internal/cli/errors.go` gives them their exit code. Use `output.Usage` for wrong usage, and
   `&output.Error{...}` if the command knows better. Codes and exit codes are an interface.
 - `app.Confirm` before deleting something. Change the config file only with `app.ChangeProfiles`, after all questions and requests.

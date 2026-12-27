@@ -1,0 +1,8 @@
+$ lumicore effect pull fire2
+effect { name = "Test", version = 1 }
+$ lumicore effect pull fire2 --json
+{
+  "slug": "fire2",
+  "hash": "50d409217f86f88c9ed92600ed0af3bbef61eb021bde1f7ee03821c8c1e9b36c",
+  "source": "effect { name = \"Test\", version = 1 }\n"
+}

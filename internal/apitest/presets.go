@@ -20,9 +20,9 @@ type Preset struct {
 func presetRoutes() []route {
 	return []route{
 		{method: http.MethodGet, path: "/presets", handle: listPresets},
+		{method: http.MethodPost, path: "/presets/*/apply", handle: applyPreset},
 		{method: http.MethodPut, path: "/presets/*", limit: 4096, handle: putPreset},
 		{method: http.MethodDelete, path: "/presets/*", handle: deletePreset},
-		{method: http.MethodPost, path: "/presets/*", handle: applyPreset},
 	}
 }
 
@@ -64,11 +64,8 @@ func putPreset(d *Device, r Request) response {
 		return failure(http.StatusInsufficientStorage, "storage_full", "there are 32 presets already, delete one")
 	}
 	if preset.Segments == nil {
-		segment := d.Segment
-		if segment.Script != nil {
-			segment.Params = segment.Selected
-		}
-		preset.Segments, _ = json.Marshal([]any{map[string]any{"effect": segment.Effect, "params": segment.Params}})
+		// Also while a live script runs.
+		preset.Segments, _ = json.Marshal([]any{map[string]any{"effect": d.Segment.Effect, "params": d.Segment.Params}})
 	}
 	if at >= 0 {
 		d.Presets[at] = preset
@@ -142,10 +139,7 @@ func deletePreset(d *Device, r Request) response {
 }
 
 func applyPreset(d *Device, r Request) response {
-	name, applying := strings.CutSuffix(afterPrefix(r, "/presets/"), "/apply")
-	if !applying {
-		return failure(http.StatusMethodNotAllowed, "method_not_allowed", "method not supported here")
-	}
+	name := strings.TrimSuffix(afterPrefix(r, "/presets/"), "/apply")
 	if len(r.Body) > 0 {
 		fields, bad := parseObject(r.Body)
 		if bad != nil {
@@ -169,7 +163,7 @@ func applyPreset(d *Device, r Request) response {
 	if err := json.Unmarshal(d.Presets[at].Segments, &segments); err != nil {
 		panic(err) // a mistake in a test
 	}
-	next, bad := d.selectEffect(&segments[0].Effect)
+	next, bad := d.selectEffect(segments[0].Effect)
 	if d.findEffect(segments[0].Effect) == nil {
 		return keyFailure(http.StatusConflict, "unknown_effect", "there is no such effect", "segments[0].effect")
 	}
@@ -184,6 +178,6 @@ func applyPreset(d *Device, r Request) response {
 			next.Params = values
 		}
 	}
-	d.Segment = next
-	return ok(map[string]any{"segments": []any{next.answer()}})
+	d.Segment, d.Live = next, nil
+	return ok(map[string]any{"segments": []any{d.segment()}})
 }

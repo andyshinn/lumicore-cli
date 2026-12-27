@@ -12,21 +12,21 @@ $ lumicore effect list --json
       "builtin": true,
       "name": "Fire",
       "version": 1,
-      "hash": "83925afe0ff4dc811c38d0226b3e4c67d02adb88347f16d6f18328690962faf3"
+      "hash": "db6ae42416872cf5583a13ff45b02c352dc2a72b796293988a884ed0a9cf4630"
     },
     {
       "slug": "comets",
       "builtin": true,
       "name": "Comets",
       "version": 1,
-      "hash": "9a2765e452d25ba785a65dedce9105bca4e43b3e1a8647c2b74b05f08684c574"
+      "hash": "edce8955ddcebf247c54ecbadcacb4ed20c8df85877717ad1935ac982ee56c02"
     },
     {
       "slug": "kinds",
       "builtin": false,
       "name": "All kinds",
       "version": 1,
-      "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      "hash": "af3501c4f5932385991c001320c5e9896a0ef23aa09d5ed5095047a075d37b54"
     },
     {
       "slug": "broken",

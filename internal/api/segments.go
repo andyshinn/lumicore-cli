@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 // Segment is the answer of GET and PATCH /segments/{n}.
@@ -27,11 +28,17 @@ type SegmentPatch struct {
 	TransitionMS *int `json:"transition_ms,omitempty"`
 }
 
-func segmentPath(n int) string { return Path("segments", strconv.Itoa(n)) }
+func segmentPath(n int, more ...string) string {
+	return Path(append([]string{"segments", strconv.Itoa(n)}, more...)...)
+}
 
-// Segment reads the effect of a segment and its parameters.
+// Segment reads what a segment shows. It does not wait long, because effect dev asks each second.
 func (c *Client) Segment(ctx context.Context, n int) (Result[Segment], error) {
-	return get[Segment](ctx, c, segmentPath(n))
+	answer, err := c.Do(ctx, Request{Method: http.MethodGet, Path: segmentPath(n), Timeout: 5 * time.Second})
+	if err != nil {
+		return Result[Segment]{}, err
+	}
+	return decode[Segment](c, answer)
 }
 
 // PatchSegment changes a segment and returns the new one. The device does all of it or nothing.

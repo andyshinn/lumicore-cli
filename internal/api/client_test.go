@@ -273,6 +273,18 @@ func TestBusyIsTriedAgain(t *testing.T) {
 	}
 }
 
+func TestOnceIsNotTriedAgain(t *testing.T) {
+	d := apitest.New(t)
+	for _, fault := range []apitest.Fault{apitest.Busy, apitest.Drop} {
+		before := len(d.Requests())
+		d.Next(fault)
+		_, err := client(d, api.Options{}).Do(t.Context(), api.Request{Method: http.MethodGet, Path: "/state", Once: true})
+		if n := len(d.Requests()) - before; err == nil || n != 1 {
+			t.Errorf("%d requests, %v", n, err)
+		}
+	}
+}
+
 func TestOtherErrorsAreNotTriedAgain(t *testing.T) {
 	d := apitest.New(t)
 	d.Next(apitest.Answer(503, nil, `{"error":{"code":"not_confirmed","message":"wait"}}`))

@@ -10,12 +10,12 @@ import (
 	"strings"
 )
 
-// Effect is one that is on the device.
+// Effect is one that is on the device, or a live script.
 type Effect struct {
 	Slug    string
 	Builtin bool
-	Name    string
-	Hash    string // empty: the stored script is damaged
+	Source  string // the script. The name is in it
+	Damaged bool   // the file in flash
 	// Attribution, TransitionMS and SavedTransitionMS can be missing.
 	Attribution       string
 	TransitionMS      *int
@@ -58,7 +58,7 @@ func newEffects() []Effect {
 	own := 400
 	return []Effect{
 		{
-			Slug: "fire", Builtin: true, Name: "Fire", Hash: "83925afe0ff4dc811c38d0226b3e4c67d02adb88347f16d6f18328690962faf3",
+			Slug: "fire", Builtin: true, Source: "effect { name = \"Fire\", version = 1 }\n",
 			Attribution: "Fire2012 — Mark Kriegsman (FastLED, MIT)",
 			Params: Values{
 				{"cooling", `{"title":"Cooling","type":"integer","minimum":0,"maximum":255,"default":55,"x-lumicore":{"type":"int","group":"Flame","ui":[20,100],"scale":"linear","decimals":0,"transition":"glide"}}`},
@@ -68,7 +68,7 @@ func newEffects() []Effect {
 			},
 		},
 		{
-			Slug: "comets", Builtin: true, Name: "Comets", Hash: "9a2765e452d25ba785a65dedce9105bca4e43b3e1a8647c2b74b05f08684c574",
+			Slug: "comets", Builtin: true, Source: "effect { name = \"Comets\", version = 1 }\n",
 			Attribution: "Lumicore (MIT)",
 			Params: Values{
 				{"count", `{"title":"Count","type":"integer","minimum":1,"maximum":12,"default":3,"x-lumicore":{"type":"int","group":"Shape","ui":[1,12],"scale":"linear","decimals":0,"transition":"crossfade"}}`},
@@ -79,7 +79,7 @@ func newEffects() []Effect {
 			},
 		},
 		{
-			Slug: "kinds", Name: "All kinds", Hash: strings.Repeat("0123456789abcdef", 4), TransitionMS: &own,
+			Slug: "kinds", Source: "effect { name = \"All kinds\", version = 1 }\n", TransitionMS: &own,
 			Params: Values{
 				{"speed", `{"title":"Speed","type":"number","minimum":-2.5,"maximum":10,"default":0.5,"x-lumicore":{"type":"float","unit":"m/s","ui":[0,5],"scale":"linear","decimals":2,"sentinels":[{"value":0,"label":"Off"}],"aliases":["pace"],"transition":"glide"}}`},
 				{"hold", `{"title":"Hold","type":"integer","minimum":0,"maximum":5000,"default":100,"x-lumicore":{"type":"duration","unit":"ms","ui":[0,5000],"scale":"linear","decimals":0,"transition":"glide"}}`},
@@ -96,27 +96,41 @@ func newEffects() []Effect {
 func effectRoutes() []route {
 	return []route{
 		{method: http.MethodGet, path: "/effects", handle: listEffects},
+		{method: http.MethodGet, path: "/effects/*/source", handle: getSource},
 		{method: http.MethodGet, path: "/effects/*", handle: getEffect},
 		{method: http.MethodPatch, path: "/effects/*", handle: patchEffect},
+		{method: http.MethodPut, path: "/effects/*", auth: true, limit: maxScript, handle: putEffect},
+		{method: http.MethodDelete, path: "/effects/*", auth: true, handle: deleteEffect},
 	}
 }
 
-func listEffects(d *Device, _ Request) response {
-	type entry struct {
-		Slug    string  `json:"slug"`
-		Builtin bool    `json:"builtin"`
-		Name    string  `json:"name"`
-		Version *int    `json:"version"`
-		Hash    *string `json:"hash"`
+type effectEntry struct {
+	Slug    string  `json:"slug"`
+	Builtin bool    `json:"builtin"`
+	Name    string  `json:"name"`
+	Version *int    `json:"version"`
+	Hash    *string `json:"hash"`
+}
+
+func (e *Effect) entry() effectEntry {
+	if e.Damaged {
+		return effectEntry{Slug: e.Slug, Name: e.Slug}
 	}
-	entries := []entry{}
-	one := 1
+	version, hash := 1, ScriptHash(e.Source)
+	return effectEntry{Slug: e.Slug, Builtin: e.Builtin, Name: e.name(), Version: &version, Hash: &hash}
+}
+
+func (e *Effect) name() string {
+	if found := nameField.FindStringSubmatch(e.Source); found != nil {
+		return found[1]
+	}
+	return e.Slug
+}
+
+func listEffects(d *Device, _ Request) response {
+	entries := []effectEntry{}
 	for _, effect := range d.Effects {
-		e := entry{Slug: effect.Slug, Builtin: effect.Builtin, Name: effect.Name, Version: &one, Hash: &effect.Hash}
-		if effect.Hash == "" {
-			e.Name, e.Version, e.Hash = effect.Slug, nil, nil
-		}
-		entries = append(entries, e)
+		entries = append(entries, effect.entry())
 	}
 	return ok(map[string]any{"effects": entries})
 }
@@ -137,11 +151,11 @@ func (d *Device) findEffect(slug string) *Effect {
 }
 
 func getEffect(d *Device, r Request) response {
-	effect := d.findEffect(strings.TrimPrefix(r.Path, "/effects/"))
+	effect := d.findEffect(afterPrefix(r, "/effects/"))
 	if effect == nil {
 		return noFile()
 	}
-	if effect.Hash == "" {
+	if effect.Damaged {
 		return damagedScript()
 	}
 	type schema struct {
@@ -161,7 +175,7 @@ func getEffect(d *Device, r Request) response {
 		Schema            schema `json:"schema"`
 		SavedTransitionMS *int   `json:"saved_transition_ms"`
 	}{
-		effect.Slug, effect.Builtin, effect.Hash, effect.Name, 1, effect.Attribution, effect.TransitionMS,
+		effect.Slug, effect.Builtin, ScriptHash(effect.Source), effect.name(), 1, effect.Attribution, effect.TransitionMS,
 		schema{"https://json-schema.org/draft/2020-12/schema", "object", false, effect.Params}, effect.SavedTransitionMS,
 	})
 }
@@ -178,7 +192,7 @@ func patchEffect(d *Device, r Request) response {
 	if !change {
 		return getEffect(d, r)
 	}
-	slug := strings.TrimPrefix(r.Path, "/effects/")
+	slug := afterPrefix(r, "/effects/")
 	effect := d.findEffect(slug)
 	if effect == nil {
 		return noFile()

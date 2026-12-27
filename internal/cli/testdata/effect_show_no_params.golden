@@ -7,7 +7,7 @@ $ lumicore effect show comets --json
 {
   "slug": "comets",
   "builtin": true,
-  "hash": "9a2765e452d25ba785a65dedce9105bca4e43b3e1a8647c2b74b05f08684c574",
+  "hash": "edce8955ddcebf247c54ecbadcacb4ed20c8df85877717ad1935ac982ee56c02",
   "name": "Comets",
   "version": 1,
   "attribution": "Lumicore (MIT)",

@@ -76,10 +76,10 @@ func TestPresetSaveWhileLive(t *testing.T) {
 	d := apitest.New(t)
 	s := on(t, d)
 	s.must("segment", "set", "0", "-p", "cooling=30")
-	d.Update(func(d *apitest.Device) { d.RunScript(d.Effects[2]) })
+	d.Update(func(d *apitest.Device) { d.RunLive(d.Effects[2]) })
 	s.must("preset", "save", "Evening")
 	d.Update(func(d *apitest.Device) {
-		if d.Segment.Script == nil {
+		if d.Live == nil {
 			t.Error("saving has ended the live script")
 		}
 	})

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andyshinn/lumicore-cli/internal/apitest"
 	"github.com/andyshinn/lumicore-cli/internal/output"
@@ -34,7 +35,7 @@ func TestSegmentGet(t *testing.T) {
 	on(t, d).golden(d, "segment_get_error", "segment", "get", "0")
 
 	d.Segment.Error = ""
-	d.RunScript(d.Effects[2])
+	d.RunLive(d.Effects[2])
 	on(t, d).golden(d, "segment_get_live", "segment", "get", "0")
 }
 
@@ -117,7 +118,7 @@ func TestSegmentSetRefusedByTheDevice(t *testing.T) {
 func TestSegmentSetWhileLive(t *testing.T) {
 	d := apitest.New(t)
 	d.Segment.Params[0].JSON = "30"
-	d.RunScript(d.Effects[2])
+	d.RunLive(d.Effects[2])
 	s := on(t, d)
 	s.must("segment", "set", "0", "-p", "speed=2", "-p", "shape=2", "-p", "color=#00ff00", "-p", "center=0,1", "-p", "flash=true")
 	want := `{"params":{"speed":2,"shape":"2","color":"#00ff00","center":[0,1],"flash":true}}`
@@ -131,8 +132,34 @@ func TestSegmentSetWhileLive(t *testing.T) {
 		t.Errorf("the values before the live script are gone: %s", got)
 	}
 	d.Update(func(d *apitest.Device) {
-		if d.Segment.Script != nil {
+		if d.Live != nil {
 			t.Error("the live script still runs")
 		}
 	})
+}
+
+// What is selected stays behind a script of effect dev, also when that fails.
+func TestSelectedEffectBehindEffectDev(t *testing.T) {
+	dev := newDev(t, false, failingScript)
+	dev.d.Update(func(d *apitest.Device) { d.Segment.Params[0].JSON = "30" })
+	dev.pass(5 * time.Second)
+	s := on(t, dev.d)
+	if got := s.must("segment", "get", "0").out; !strings.Contains(got, "cooling    30") || !strings.Contains(got, "live:5: ") {
+		t.Errorf("got %s", got)
+	}
+	if got := s.must("segment", "set", "0", "-p", "sparking=99").out; !strings.Contains(got, "cooling    30") || !strings.Contains(got, "live:5: ") {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestDeleteTheSelectedEffect(t *testing.T) {
+	d := apitest.New(t)
+	s := withToken(t, d)
+	writeFile(t, "x.lua", goodScript)
+	s.must("effect", "push", "x.lua")
+	s.must("segment", "set", "0", "--effect", "x")
+	s.must("effect", "delete", "x", "--yes")
+	if got := s.must("segment", "get", "0").out; !strings.Contains(got, "fire") || !strings.Contains(got, "cooling    55") {
+		t.Errorf("got %s", got)
+	}
 }

@@ -94,6 +94,7 @@ func TestContract(t *testing.T) {
 		{"PATCH", "/segments/0", "", `{"params":{"palette":1}}`, 400, "invalid_type", "params.palette"},
 		{"PATCH", "/segments/0", "", `{"param":{}}`, 400, "unknown_key", "param"},
 		{"PATCH", "/segments/0", "", strings.Repeat(" ", 2049), 413, "body_too_large", nil},
+		{"GET", "/segments/0", "", "", 200, "", nil},
 		{"GET", "/segments/1", "", "", 404, "not_found", nil},
 		{"PATCH", "/segments/1", "", `{}`, 404, "not_found", nil},
 
@@ -142,6 +143,15 @@ func TestContract(t *testing.T) {
 		{"DELETE", testPreset, "", "", 204, "", nil},
 		{"DELETE", testPreset, "", "", 404, "not_found", nil},
 		{"POST", testPreset + "/apply", "", "", 404, "not_found", nil},
+
+		// Scripts need the token: see TestScriptContract.
+		{"GET", "/effects/@/source", "", "", 404, "not_found", nil},
+		{"PUT", "/effects/@", "", "--", 401, "unauthorized", nil},
+		{"DELETE", "/effects/@", "", "", 401, "unauthorized", nil},
+		{"PUT", "/effects/@/source", "", "--", 405, "method_not_allowed", nil},
+		{"GET", "/segments/0/live", "", "", 405, "method_not_allowed", nil},
+		{"PUT", "/segments/0/live", "", "--", 401, "unauthorized", nil},
+		{"DELETE", "/segments/0/live", "", "", 401, "unauthorized", nil},
 	}
 	presets, _ := request(t, host, "GET", "/presets", "", "")
 	for _, test := range tests {

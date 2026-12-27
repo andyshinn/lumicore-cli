@@ -6,67 +6,77 @@ import (
 	"strings"
 )
 
-// Segment is the state of segment 0, the only one.
+// Segment is what is selected on segment 0, the only one. A live script (Device.Live) can cover it.
 type Segment struct {
 	Effect string
 	Params Values
 	Error  string // of the script
-	// Script is a live script that runs. Params are then its values.
-	Script *Effect
-	// Selected are the values of Effect meanwhile. They return after the script.
-	Selected Values
 }
 
-func newSegment(effects []Effect) Segment {
-	return Segment{Effect: effects[0].Slug, Params: effects[0].defaults()}
+func newSegment(effect Effect) Segment {
+	return Segment{Effect: effect.Slug, Params: effect.defaults()}
 }
 
-// RunScript lets a live script run, as PUT /segments/0/live does. Call it within Update.
-func (d *Device) RunScript(script Effect) {
-	if d.Segment.Script == nil {
-		d.Segment.Selected = d.Segment.Params
+// Select is what another client does by selecting an effect. Call it within Update.
+func (d *Device) Select(slug string) {
+	next, bad := d.selectEffect(slug)
+	if bad != nil {
+		panic("cannot select " + slug) // a mistake in a test
 	}
-	d.Segment.Script, d.Segment.Params = &script, script.defaults()
+	d.Segment, d.Live = next, nil
 }
 
 func segmentRoutes() []route {
 	return []route{
+		{method: http.MethodPut, path: "/segments/*/live", auth: true, limit: maxScript, handle: putLive},
+		{method: http.MethodDelete, path: "/segments/*/live", auth: true, handle: deleteLive},
 		{method: http.MethodGet, path: "/segments/*", handle: getSegment},
 		{method: http.MethodPatch, path: "/segments/*", limit: 2048, handle: patchSegment},
 	}
 }
 
-func (s Segment) answer() any {
-	answer := struct {
-		Effect *string `json:"effect"`
-		Params Values  `json:"params"`
-		Error  *string `json:"error"`
-		Live   *bool   `json:"live,omitempty"`
-		Hash   string  `json:"hash,omitempty"`
-	}{Params: s.Params}
-	if s.Error != "" {
-		answer.Error = &s.Error
+type segmentAnswer struct {
+	Effect    *string `json:"effect"`
+	Params    Values  `json:"params"`
+	Error     *string `json:"error"`
+	Live      *bool   `json:"live,omitempty"`
+	Hash      string  `json:"hash,omitempty"`
+	LiveError string  `json:"live_error,omitempty"`
+}
+
+func (d *Device) segment() segmentAnswer {
+	effect, failed := d.Segment.Effect, d.Segment.Error
+	answer := segmentAnswer{Effect: &effect, Params: d.Segment.Params}
+	if live := d.Live; live != nil {
+		running := live.Running
+		answer.Live, answer.Hash = &running, ScriptHash(live.Script.Source)
+		if running {
+			answer.Effect, answer.Params, failed = nil, live.Params, live.Error
+		} else {
+			answer.LiveError = live.Error
+		}
 	}
-	if s.Script != nil {
-		live := true
-		answer.Live, answer.Hash = &live, s.Script.Hash
-	} else {
-		answer.Effect = &s.Effect
+	if failed != "" {
+		answer.Error = &failed
 	}
 	return answer
 }
 
+func noSegment() response { return failure(http.StatusNotFound, "not_found", "no such segment") }
+
 func getSegment(d *Device, r Request) response {
 	if r.Path != "/segments/0" {
-		return failure(http.StatusNotFound, "not_found", "no such segment")
+		return noSegment()
 	}
-	return ok(d.Segment.answer())
+	d.tendLive()
+	return ok(d.segment())
 }
 
 func patchSegment(d *Device, r Request) response {
 	if r.Path != "/segments/0" {
-		return getSegment(d, r)
+		return noSegment()
 	}
+	d.tendLive()
 	fields, bad := parseObject(r.Body)
 	if bad != nil {
 		return *bad
@@ -92,43 +102,41 @@ func patchSegment(d *Device, r Request) response {
 			return *bad
 		}
 	}
-	next, bad := d.selectEffect(effect)
-	if bad != nil {
+	next, live := d.Segment, d.Live
+	if effect != nil {
+		if next, bad = d.selectEffect(*effect); bad != nil {
+			return *bad
+		}
+		live = nil
+	}
+	if live != nil && live.Running {
+		values, bad := live.Script.apply(d, live.Params, params)
+		if bad != nil {
+			return *bad
+		}
+		live.Params = values
+		return ok(d.segment())
+	}
+	if next.Params, bad = d.findEffect(next.Effect).apply(d, next.Params, params); bad != nil {
 		return *bad
 	}
-	using := next.Script
-	if using == nil {
-		using = d.findEffect(next.Effect)
-	}
-	if next.Params, bad = using.apply(d, next.Params, params); bad != nil {
-		return *bad
-	}
-	d.Segment = next
-	return ok(d.Segment.answer())
+	d.Segment, d.Live = next, live
+	return ok(d.segment())
 }
 
-// selectEffect returns the segment with an effect, or as it is for nil. The effect that is selected
-// already keeps its values.
-func (d *Device) selectEffect(slug *string) (Segment, *response) {
-	next := d.Segment
-	if slug == nil {
-		return next, nil
-	}
-	effect := d.findEffect(*slug)
+// selectEffect returns the segment with an effect. The one that is selected already keeps its values.
+func (d *Device) selectEffect(slug string) (Segment, *response) {
+	effect := d.findEffect(slug)
 	if effect == nil {
-		return next, refuse(keyFailure(http.StatusBadRequest, "unknown_effect", "there is no such effect", "effect"))
+		return Segment{}, refuse(keyFailure(http.StatusBadRequest, "unknown_effect", "there is no such effect", "effect"))
 	}
-	if effect.Hash == "" {
-		return next, refuse(damagedScript())
+	if effect.Damaged {
+		return Segment{}, refuse(damagedScript())
 	}
-	switch {
-	case *slug != next.Effect:
-		next.Params = effect.defaults()
-	case next.Script != nil:
-		next.Params = next.Selected
+	if slug != d.Segment.Effect {
+		return newSegment(*effect), nil
 	}
-	next.Effect, next.Script, next.Selected, next.Error = *slug, nil, nil, ""
-	return next, nil
+	return Segment{Effect: slug, Params: d.Segment.Params}, nil
 }
 
 func afterPrefix(r Request, prefix string) string { return strings.TrimPrefix(r.Path, prefix) }

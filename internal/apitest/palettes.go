@@ -87,6 +87,11 @@ func isBuiltin() response {
 	return failure(http.StatusConflict, "builtin", "what is built in cannot be replaced or deleted")
 }
 
+func invalidSlug() response {
+	return failure(http.StatusBadRequest, "invalid_slug",
+		"must have 1 to 32 of a-z, 0-9, _ and -, and start with a letter or digit")
+}
+
 func putPalette(d *Device, r Request) response {
 	palette := Palette{Slug: afterPrefix(r, "/palettes/")}
 	fields, bad := parseObject(r.Body)
@@ -97,8 +102,7 @@ func putPalette(d *Device, r Request) response {
 		return *bad
 	}
 	if !slugs.MatchString(palette.Slug) {
-		return failure(http.StatusBadRequest, "invalid_slug",
-			"must have 1 to 32 of a-z, 0-9, _ and -, and start with a letter or digit")
+		return invalidSlug()
 	}
 	at := d.findPalette(palette.Slug)
 	switch {

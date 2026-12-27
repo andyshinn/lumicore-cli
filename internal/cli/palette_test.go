@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -21,22 +20,6 @@ func TestPaletteListAndShow(t *testing.T) {
 func TestPalettePullToStdout(t *testing.T) {
 	d := apitest.New(t)
 	on(t, d).golden(d, "palette_pull", "palette", "pull", "dusk")
-}
-
-func writeFile(t *testing.T, path, text string) {
-	t.Helper()
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func readFile(t *testing.T, path string) string {
-	t.Helper()
-	text, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(text)
 }
 
 // What pull writes, push takes, also with a name that is hard for a terminal or JSON.

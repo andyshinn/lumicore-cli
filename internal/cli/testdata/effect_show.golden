@@ -17,7 +17,7 @@ $ lumicore effect show kinds --json
 {
   "slug": "kinds",
   "builtin": false,
-  "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "hash": "af3501c4f5932385991c001320c5e9896a0ef23aa09d5ed5095047a075d37b54",
   "name": "All kinds",
   "version": 1,
   "transition_ms": 400,

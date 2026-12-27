@@ -7,12 +7,18 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/andyshinn/lumicore-cli/internal/output"
 )
 
 // Local files that commands write.
 
 // saveFile writes what came from the device to a file, and asks if there is a different one.
 func saveFile(app *App, path string, content []byte) error {
+	if isNull(path) {
+		return nil
+	}
 	write := func(w io.Writer) error {
 		_, err := w.Write(content)
 		return err
@@ -24,8 +30,9 @@ func saveFile(app *App, path string, content []byte) error {
 	if !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() && !info.IsDir() {
-		return os.WriteFile(path, content, 0) // such as /dev/null: nothing is lost
+	// Such as a device or a pipe, maybe behind a link. Reading it could wait forever, and writing do damage.
+	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
+		return output.Usage("%s is not a regular file", path)
 	}
 	old, err := os.ReadFile(path)
 	if err != nil {
@@ -38,6 +45,19 @@ func saveFile(app *App, path string, content []byte) error {
 		return err
 	}
 	return replaceFile(path, write)
+}
+
+// isNull tells whether it is the null device, also behind a link.
+func isNull(path string) bool {
+	if strings.EqualFold(path, os.DevNull) {
+		return true
+	}
+	null, err := os.Stat(os.DevNull)
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && os.SameFile(info, null)
 }
 
 // replaceFile replaces a file only when the new one is complete. It keeps the permissions, and a link.

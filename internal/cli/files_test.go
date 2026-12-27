@@ -7,7 +7,50 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/andyshinn/lumicore-cli/internal/output"
 )
+
+func writeFile(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(text)
+}
+
+// /dev/zero stands for any device: reading it would never end.
+func TestSaveFileRefusesWhatIsNoFile(t *testing.T) {
+	app := &App{Globals: &Globals{Yes: true}, Ctx: t.Context()}
+	folder := t.TempDir()
+	if err := saveFile(app, os.DevNull, []byte("x")); err != nil {
+		t.Errorf("the null device: %v", err)
+	}
+	refused := []string{folder}
+	if runtime.GOOS != "windows" {
+		device, null := filepath.Join(folder, "device"), filepath.Join(folder, "null")
+		if err := errors.Join(os.Symlink("/dev/zero", device), os.Symlink(os.DevNull, null)); err != nil {
+			t.Fatal(err)
+		}
+		if err := saveFile(app, null, []byte("x")); err != nil {
+			t.Errorf("a link to the null device: %v", err)
+		}
+		refused = append(refused, "/dev/zero", device)
+	}
+	for _, path := range refused {
+		if err := saveFile(app, path, []byte("x")); err == nil || explain(err).Exit != output.ExitUsage {
+			t.Errorf("%s: got %v", path, err)
+		}
+	}
+}
 
 func TestReplaceFile(t *testing.T) {
 	folder := t.TempDir()

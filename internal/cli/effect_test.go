@@ -9,7 +9,7 @@ import (
 
 func TestEffectList(t *testing.T) {
 	d := apitest.New(t)
-	d.Effects = append(d.Effects, apitest.Effect{Slug: "broken"})
+	d.Effects = append(d.Effects, apitest.Effect{Slug: "broken", Damaged: true})
 	on(t, d).golden(d, "effect_list", "effect", "list")
 }
 
