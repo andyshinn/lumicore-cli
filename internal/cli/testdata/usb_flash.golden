@@ -1,0 +1,8 @@
+{
+  "port": "/dev/cu.usbserial-lumicore-test",
+  "id": "0102a3040abc",
+  "chip": "esp32",
+  "flash_size": 4194304,
+  "version": "0.1.0",
+  "erased": false
+}

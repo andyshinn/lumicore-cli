@@ -1,0 +1,11 @@
+$ lumicore usb list
+PORT                             USB ID  PRODUCT
+/dev/cu.usbserial-lumicore-test
+$ lumicore usb list --json
+{
+  "ports": [
+    {
+      "name": "/dev/cu.usbserial-lumicore-test"
+    }
+  ]
+}

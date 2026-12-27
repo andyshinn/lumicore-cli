@@ -1,0 +1,14 @@
+Using the port /dev/cu.usbserial-lumicore-test
+Name of the new profile [lumicore]: Erase the board if other firmware was on it. Keep what is there if this is an update of Lumicore.
+Erase or keep Wi-Fi, token, settings and effects? (erase/keep): Connecting to the board
+Writing, which takes about a minute
+Reading the token, which takes a few seconds
+Looking for networks
+  1  Example (-50 dBm)
+  2  Café \x1b[31m (-70 dBm, no password)
+  3  Far (-80 dBm)
+Number or name of the network: Password of Example, empty for none: 
+Connecting to Example
+Type of the LEDs [ws2812]: GPIO of the data line [16]: Number of LEDs [60]: Order of the colors [grb]: The device is ready: Lumicore 0.1.0 at 192.0.2.10:8080
+LEDs: 60 of type ws2812 at GPIO 16, color order grb
+To make it the default: lumicore profile use lumicore

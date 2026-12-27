@@ -189,7 +189,34 @@ func (o *Output) Confirm(ctx context.Context, yes bool, format string, args ...a
 	return &Error{Exit: ExitError, Code: "canceled", Message: "canceled, nothing was changed"}
 }
 
-// Secret asks for something that must not be shown. Check Interactive first.
+// Ask asks for a line of text. Check Interactive first. An empty answer is initial, which is shown if
+// there is one. The end of the input cancels.
+func (o *Output) Ask(ctx context.Context, prompt, initial string) (string, error) {
+	if !o.Interactive() {
+		return "", Usage("%s cannot be asked for here", prompt)
+	}
+	text := Escape(prompt)
+	if initial != "" {
+		text += " [" + Escape(initial) + "]"
+	}
+	_, _ = io.WriteString(o.s.Err, text+": ")
+	answer, err := o.readLine(ctx)
+	if errors.Is(err, io.EOF) && answer == "" {
+		o.errLine("")
+		// Not that nothing was changed: only the command knows that.
+		return "", &Error{Exit: ExitError, Code: "canceled", Message: "canceled"}
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	if answer = strings.TrimSpace(answer); answer == "" {
+		return initial, nil
+	}
+	return answer, nil
+}
+
+// Secret asks for something that must not be shown. Check Interactive first. Spaces around the answer are
+// kept, because a password can have them.
 func (o *Output) Secret(ctx context.Context, prompt string) (string, error) {
 	if !o.Interactive() || o.s.ReadSecret == nil {
 		return "", Usage("%s cannot be asked for here", prompt)
@@ -197,7 +224,7 @@ func (o *Output) Secret(ctx context.Context, prompt string) (string, error) {
 	_, _ = io.WriteString(o.s.Err, Escape(prompt)+": ")
 	text, err := o.s.ReadSecret(ctx)
 	o.errLine("")
-	return strings.TrimSpace(text), err
+	return text, err
 }
 
 // readLine reads byte by byte, so that it takes nothing of what follows. It stops waiting on Ctrl-C.

@@ -9,7 +9,9 @@ import (
 	"golang.org/x/term"
 
 	"github.com/andyshinn/lumicore-cli/internal/discover"
+	"github.com/andyshinn/lumicore-cli/internal/flash"
 	"github.com/andyshinn/lumicore-cli/internal/output"
+	"github.com/andyshinn/lumicore-cli/internal/serial"
 )
 
 // System is the Env of the real program. version is empty if this is not a release.
@@ -23,6 +25,7 @@ func System(version string) Env {
 	return Env{
 		Version: version,
 		Getenv:  os.Getenv,
+		USB:     USB{Ports: serial.Ports, Open: serial.Open, Flash: flash.Library},
 		OS:      runtime.GOOS,
 		Browse:  discover.Browse,
 		Streams: output.Streams{
