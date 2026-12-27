@@ -93,7 +93,7 @@ func address(d discover.Device) string {
 	return net.JoinHostPort(d.Address.String(), strconv.Itoa(int(d.Port)))
 }
 
-// profileNames makes a name for each device that is safe to paste into a shell, whatever it is called.
+// profileNames makes a different name for each device that is safe to paste into a shell, whatever it is called.
 func profileNames(devices []discover.Device) []string {
 	names := make([]string, len(devices))
 	count := map[string]int{}
@@ -101,16 +101,30 @@ func profileNames(devices []discover.Device) []string {
 		words := strings.FieldsFunc(strings.ToLower(d.Name), func(r rune) bool {
 			return (r < 'a' || r > 'z') && (r < '0' || r > '9')
 		})
-		if len(words) == 0 {
-			words = []string{"lumicore"}
+		name := strings.Join(words, "-")
+		if len(name) > 40 { // the whole name can have 64 characters
+			name = strings.TrimRight(name[:40], "-")
 		}
-		names[i] = strings.Join(words, "-")
-		count[names[i]]++
+		if name == "" {
+			name = "lumicore"
+		}
+		names[i] = name
+		count[name]++
 	}
+	used := map[string]bool{}
 	for i, d := range devices {
-		if count[names[i]] > 1 {
-			names[i] += "-" + d.ID[len(d.ID)-4:]
+		base := names[i]
+		name := base
+		if count[base] > 1 || used[name] {
+			name = base + "-" + d.ID[len(d.ID)-4:]
 		}
+		for n := 1; used[name]; n++ {
+			name = base + "-" + d.ID
+			if n > 1 {
+				name += "-" + strconv.Itoa(n)
+			}
+		}
+		names[i], used[name] = name, true
 	}
 	return names
 }

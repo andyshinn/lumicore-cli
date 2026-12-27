@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,6 +73,27 @@ func TestDeviceDiscoverIsSafe(t *testing.T) {
 		t.Errorf("got %q, want %q", names, want)
 	}
 	for _, name := range names {
+		if err := profile.CheckName(name); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestProfileNamesAreDifferent(t *testing.T) {
+	long := strings.Repeat("x", 63)
+	devices := []discover.Device{
+		found("010000001abc", "Desk", "192.0.2.1", 80), found("020000001abc", "Desk", "192.0.2.2", 80),
+		found("020000001abc", "Desk", "192.0.2.3", 80), found("020000001abc", "Desk", "192.0.2.4", 80),
+		found("030000001abc", "Desk-1abc", "192.0.2.5", 80),
+		found("040000001abc", long, "192.0.2.6", 80), found("050000001abc", long+"y", "192.0.2.7", 80),
+	}
+	x := strings.Repeat("x", 40)
+	want := []string{"desk-1abc", "desk-020000001abc", "desk-020000001abc-2", "desk-020000001abc-3", "desk-1abc-1abc", x + "-1abc", x + "-050000001abc"}
+	got := profileNames(devices)
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	for _, name := range got {
 		if err := profile.CheckName(name); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
