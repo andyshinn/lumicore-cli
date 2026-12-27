@@ -1,6 +1,116 @@
 package cli
 
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"strconv"
+	"strings"
+
+	"github.com/andyshinn/lumicore-cli/internal/discover"
+	"github.com/andyshinn/lumicore-cli/internal/output"
+)
+
 // DeviceDiscoverCmd is "device discover".
-type DeviceDiscoverCmd struct {
-	Stub
+type DeviceDiscoverCmd struct{}
+
+// Help is shown with --help.
+func (*DeviceDiscoverCmd) Help() string {
+	return "Devices are found with mDNS, for 3 seconds. Several can have the same name, and a host name can move from one to " +
+		"another: only the ID says which device it is."
+}
+
+const macPermission = "macOS: the app in which this runs may need permission, in System Settings > Privacy & Security > Local Network."
+
+// Run looks for devices and lists them. To find none is a result, not an error.
+func (*DeviceDiscoverCmd) Run(app *App) error {
+	var log discover.Log
+	if app.Debug {
+		log = func(format string, args ...any) { app.Out.Debug(fmt.Sprintf(format, args...)) }
+	}
+	app.Out.Note("Looking for devices...")
+	devices, err := app.env.Browse(app.Ctx, discover.Window, log)
+	if err != nil {
+		return app.cannotLook(err)
+	}
+	addresses := map[string]netip.Addr{}
+	for _, d := range devices {
+		if other, found := addresses[d.ID]; found && other != d.Address {
+			app.Out.Warn("%s and %s both say that they are device %s. One of them is out of date or not honest", other, d.Address, d.ID)
+		}
+		addresses[d.ID] = d.Address
+	}
+	err = app.Out.Result(map[string]any{"devices": devices}, func(t *output.Text) {
+		if len(devices) == 0 {
+			t.Line("No devices found")
+			return
+		}
+		t.Table("NAME", "ID", "ADDRESS", "HOST", "VERSION")
+		for _, d := range devices {
+			t.Row(d.Name, d.ID, address(d), d.Host, d.Version)
+		}
+		t.Line("")
+		t.Line("To store one as a profile:")
+		for i, name := range profileNames(devices) {
+			t.Line("  lumicore profile add %s --host %s", name, address(devices[i]))
+		}
+	})
+	if err == nil && len(devices) == 0 {
+		app.whyNone()
+	}
+	return err
+}
+
+func (a *App) whyNone() {
+	a.Out.Note("Possible reasons:")
+	a.Out.Note("- The device is off, or not in this Wi-Fi yet.")
+	a.Out.Note("- It is in another network than this computer, such as one for guests. mDNS does not go from one to the other.")
+	a.Out.Note("- A firewall or VPN on this computer, or the router, blocks mDNS (UDP port 5353).")
+	a.Out.Note("- mdns_enabled is off in the config of the device. Its address, from the router for example, still works with --host.")
+	if a.env.OS == "darwin" {
+		a.Out.Note("- %s", macPermission)
+	}
+}
+
+func (a *App) cannotLook(err error) error {
+	var notSent *discover.SendError
+	if !errors.As(err, &notSent) && !errors.Is(err, discover.ErrNoNetwork) {
+		return err
+	}
+	e := &output.Error{Exit: output.ExitUnreachable, Code: "unreachable", Message: err.Error()}
+	if notSent != nil && a.env.OS == "darwin" {
+		e.Hint = macPermission // without it, sending fails with "no route to host"
+	}
+	return e
+}
+
+// address is what --host takes.
+func address(d discover.Device) string {
+	if d.Port == 80 {
+		return d.Address.String()
+	}
+	return net.JoinHostPort(d.Address.String(), strconv.Itoa(int(d.Port)))
+}
+
+// profileNames makes a name for each device that is safe to paste into a shell, whatever it is called.
+func profileNames(devices []discover.Device) []string {
+	names := make([]string, len(devices))
+	count := map[string]int{}
+	for i, d := range devices {
+		words := strings.FieldsFunc(strings.ToLower(d.Name), func(r rune) bool {
+			return (r < 'a' || r > 'z') && (r < '0' || r > '9')
+		})
+		if len(words) == 0 {
+			words = []string{"lumicore"}
+		}
+		names[i] = strings.Join(words, "-")
+		count[names[i]]++
+	}
+	for i, d := range devices {
+		if count[names[i]] > 1 {
+			names[i] += "-" + d.ID[len(d.ID)-4:]
+		}
+	}
+	return names
 }

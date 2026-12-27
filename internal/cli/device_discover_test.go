@@ -1,0 +1,79 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"strings"
+	"testing"
+
+	"github.com/andyshinn/lumicore-cli/internal/discover"
+	"github.com/andyshinn/lumicore-cli/internal/output"
+	"github.com/andyshinn/lumicore-cli/internal/profile"
+)
+
+func found(id, name, address string, port uint16) discover.Device {
+	return discover.Device{
+		ID: id, Name: name, Host: "lumicore.local", Address: netip.MustParseAddr(address), Port: port,
+		Version: "0.1.0", API: "/api/v1",
+	}
+}
+
+func TestDeviceDiscover(t *testing.T) {
+	s := newSession(t)
+	s.devices = []discover.Device{
+		found("0102a3040abc", "Lumicore", "192.0.2.10", 80),
+		found("0102a3040def", "Lumicore", "192.0.2.11", 80),
+		found("0102a3040fff", "Shelf v1.2", "192.0.2.12", 8080),
+	}
+	s.golden(nil, "device_discover", "device", "discover")
+}
+
+func TestDeviceDiscoverNothing(t *testing.T) {
+	s := newSession(t)
+	s.devices = []discover.Device{} // as Browse returns it
+	s.golden(nil, "device_discover_nothing", "device", "discover")
+}
+
+func TestDeviceDiscoverFails(t *testing.T) {
+	s := newSession(t)
+	s.browseErr = &discover.SendError{Err: errors.New("no route to host")}
+	s.fails(output.ExitUnreachable, "unreachable", "device", "discover")
+	if r := s.run("device", "discover"); !strings.Contains(r.err, "Local Network") {
+		t.Errorf("no hint in %s", r.err)
+	}
+	s.browseErr = discover.ErrNoNetwork
+	s.fails(output.ExitUnreachable, "unreachable", "device", "discover")
+	s.browseErr = context.Canceled
+	s.fails(output.ExitInterrupted, "interrupted", "device", "discover")
+}
+
+func TestDeviceDiscoverSameID(t *testing.T) {
+	s := newSession(t)
+	s.devices = []discover.Device{found("0102a3040abc", "a", "192.0.2.10", 80), found("0102a3040abc", "b", "192.0.2.66", 80)}
+	if r := s.must("device", "discover"); !strings.Contains(r.err, "192.0.2.10 and 192.0.2.66 both say") {
+		t.Errorf("no warning in %q", r.err)
+	}
+}
+
+// The names come from anybody in the network, and the user copies the lines into a shell.
+func TestDeviceDiscoverIsSafe(t *testing.T) {
+	s := newSession(t)
+	bad := found("0102a3040abc", "\x1b]0;x\a$(reboot); --host `x`\n", "192.0.2.10", 80)
+	bad.Host, bad.Version, bad.API = "\x1b[2J.local", "\x1b[2J", "\x1b[2J"
+	s.devices = []discover.Device{bad, found("0102a3040def", "灯", "192.0.2.11", 80), found("0102a3040fff", "--yes", "192.0.2.12", 80)}
+	for _, args := range [][]string{{"device", "discover"}, {"device", "discover", "--json"}} {
+		if r := s.must(args...); strings.ContainsAny(r.out+r.err, "\x1b\a") {
+			t.Errorf("%v: control characters in %q", args, r.out)
+		}
+	}
+	names := profileNames(s.devices)
+	if want := "0-x-reboot-host-x lumicore yes"; strings.Join(names, " ") != want {
+		t.Errorf("got %q, want %q", names, want)
+	}
+	for _, name := range names {
+		if err := profile.CheckName(name); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

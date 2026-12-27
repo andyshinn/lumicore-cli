@@ -10,8 +10,10 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andyshinn/lumicore-cli/internal/apitest"
+	"github.com/andyshinn/lumicore-cli/internal/discover"
 	"github.com/andyshinn/lumicore-cli/internal/output"
 )
 
@@ -26,6 +28,9 @@ type session struct {
 	terminal bool   // all three streams are terminals
 	input    string // stdin of the next command
 	secret   string // what is typed for a hidden question
+
+	devices   []discover.Device // what is in the network
+	browseErr error
 }
 
 func newSession(t *testing.T) *session {
@@ -71,7 +76,11 @@ type result struct {
 func (s *session) streams(out, err *bytes.Buffer) Env {
 	return Env{
 		Version: "1.2.3",
-		Getenv:  func(name string) string { return s.env[name] },
+		OS:      "darwin", // for the golden files, on each system
+		Browse: func(context.Context, time.Duration, discover.Log) ([]discover.Device, error) {
+			return s.devices, s.browseErr
+		},
+		Getenv: func(name string) string { return s.env[name] },
 		Streams: output.Streams{
 			In: strings.NewReader(s.input), Out: out, Err: err,
 			InTerminal: s.terminal, OutTerminal: s.terminal, ErrTerminal: s.terminal, NoColor: true,

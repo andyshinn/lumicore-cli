@@ -3,10 +3,12 @@ package cli
 import (
 	"context"
 	"os"
+	"runtime"
 	"runtime/debug"
 
 	"golang.org/x/term"
 
+	"github.com/andyshinn/lumicore-cli/internal/discover"
 	"github.com/andyshinn/lumicore-cli/internal/output"
 )
 
@@ -21,6 +23,8 @@ func System(version string) Env {
 	return Env{
 		Version: version,
 		Getenv:  os.Getenv,
+		OS:      runtime.GOOS,
+		Browse:  discover.Browse,
 		Streams: output.Streams{
 			In: os.Stdin, Out: os.Stdout, Err: os.Stderr,
 			InTerminal:  isTerminal(os.Stdin),
