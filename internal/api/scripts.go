@@ -82,20 +82,16 @@ func (c *Client) LiveSegment(ctx context.Context, segment string) (Result[LiveSe
 	return decode[LiveSegment](c, answer)
 }
 
-// RunLive runs a script on a segment without storing it. It takes the light from whatever is selected.
+// RunLive runs a script on a segment without storing it, or keeps it if it runs already. It takes the light
+// from whatever is there. So it never sends twice: a later try could take it from somebody who has selected
+// something in between.
 func (c *Client) RunLive(ctx context.Context, segment string, source []byte) (Result[LiveSegment], error) {
-	return sendScript[LiveSegment](ctx, c, Request{Path: Path("segments", segment, "live"), Body: source})
-}
-
-// KeepLive is RunLive for a script that runs already, so that it does not end. It never sends twice:
-// a later try could take the light from somebody who has selected something in between.
-func (c *Client) KeepLive(ctx context.Context, segment string, source []byte) (Result[LiveSegment], error) {
 	return sendScript[LiveSegment](ctx, c, Request{Path: Path("segments", segment, "live"), Body: source, Once: true})
 }
 
-// EndLive ends the live script, if there is one.
+// EndLive ends the live script, if there is one, whoever has started it. So it never sends twice either.
 func (c *Client) EndLive(ctx context.Context, segment string) error {
-	_, err := c.Do(ctx, Request{Method: http.MethodDelete, Path: Path("segments", segment, "live"), Auth: true})
+	_, err := c.Do(ctx, Request{Method: http.MethodDelete, Path: Path("segments", segment, "live"), Auth: true, Once: true})
 	return err
 }
 

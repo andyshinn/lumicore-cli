@@ -21,6 +21,7 @@ const (
 	// After Ctrl-C a running request may still finish, so that it cannot start the script after it was ended.
 	requestGrace = 3 * time.Second
 	endTimeout   = 10 * time.Second
+	endTries     = 5
 )
 
 // EffectDevCmd is "effect dev" (§6.2 of the design).
@@ -36,7 +37,7 @@ func (c *EffectDevCmd) Run(app *App) error {
 	if err != nil {
 		return err
 	}
-	s := &devSession{app: app, client: client, segment: c.Segment, watch: fileWatch{path: c.File}, sent: map[string]bool{}}
+	s := &devSession{app: app, client: client, segment: c.Segment, watch: fileWatch{path: c.File}}
 	if s.text, err = s.watch.read(); err != nil {
 		return err
 	}
@@ -54,6 +55,7 @@ func (c *EffectDevCmd) Run(app *App) error {
 	if err != nil {
 		return err
 	}
+	s.light.base = string(before.Raw)
 	app.Out.Note("Watching %s. Ctrl-C ends it and brings back what was selected (%s).", c.File, shown(before.Value))
 
 	err = s.run()
@@ -78,18 +80,45 @@ type devSession struct {
 	segment string
 	watch   fileWatch
 
-	text    []byte // as it was saved last
-	bad     bool   // text was refused or has failed, so it is not sent again
-	pending bool   // text could not be sent, but still has to be
+	text []byte // as it was saved last
+	todo bool   // text still has to be sent
+	bad  bool   // text was refused or has failed, so it is not sent again
 
-	running []byte // the version that the device has accepted last
-	good    []byte // the last version that was seen to run
-	older   []byte // the good one before it
-	holds   bool   // running is what the segment shows, as far as we know
-	sent    map[string]bool
+	light ownership
 
-	sentAt, keptAt, lookAt time.Time
-	trouble                bool // the last request got no useful answer
+	ran   bool   // a version was accepted
+	good  []byte // the last version that was seen to run
+	older []byte // the good one before it
+
+	keptAt, lookAt time.Time
+	trouble        bool // the last request got no useful answer
+}
+
+// ownership is what the session knows about whose script the segment shows. The session only ends, repeats
+// or replaces by itself what is its own.
+//
+//	PUT is answered      ours is the new version
+//	PUT is refused       as before
+//	PUT gets no answer   maybe is the new version, until settle finds out
+//	it fails, or the segment shows something else   nothing is ours
+type ownership struct {
+	ours  []byte // the version that the segment shows, as far as we know. nil: none
+	maybe []byte // a version that the device may have got. nil: none
+	base  string // if nothing is ours: what the segment showed when text was saved, which may be replaced
+}
+
+// settle compares it with what the segment shows. It returns our version there, or nil. arrived means
+// that it is the one of maybe.
+func (o *ownership) settle(segment api.LiveSegment) (version []byte, arrived bool) {
+	switch {
+	case segment.Live == nil:
+	case o.maybe != nil && segment.Hash == hashOf(o.maybe):
+		version, arrived = o.maybe, true
+	case o.ours != nil && segment.Hash == hashOf(o.ours):
+		version = o.ours
+	}
+	o.ours, o.maybe = version, nil
+	return version, arrived
 }
 
 // run returns nil after Ctrl-C.
@@ -120,11 +149,13 @@ func (s *devSession) run() error {
 
 // start sends the first version. If the device cannot be reached now, that is an error of the command.
 func (s *devSession) start(ctx context.Context, now time.Time) error {
+	s.todo = true
 	err := s.put(ctx, now)
-	if err != nil && !s.refused(err) {
-		return s.tooOld(ctx, err)
+	var network *api.NetworkError
+	if errors.As(err, &network) {
+		return err
 	}
-	return s.afterPut(err)
+	return s.tooOld(ctx, s.afterPut(now, err))
 }
 
 // tooOld explains why a segment that exists cannot run a live script.
@@ -150,60 +181,85 @@ func (s *devSession) step(ctx context.Context, now time.Time) error {
 		s.app.Out.Warn("cannot read the script: %s", explain(err).Message)
 	}
 	// Without a change there is nothing to do, except to take back the light.
-	if saved && (!bytes.Equal(text, s.text) || (!s.holds && !s.bad)) {
-		s.text = text
-		return s.send(ctx, now)
+	if saved && (!bytes.Equal(text, s.text) || (s.idle() && !s.bad)) {
+		s.text, s.todo, s.bad = text, true, false
+		return s.save(ctx, now)
 	}
-	if s.holds && !now.Before(s.lookAt) {
+	if !s.idle() && !now.Before(s.lookAt) {
 		return s.look(ctx, now)
 	}
 	return nil
 }
 
+// idle: nothing of ours is on the device, and nothing has to be sent.
+func (s *devSession) idle() bool { return s.light.ours == nil && s.light.maybe == nil && !s.todo }
+
+// save sends what was just saved, which may take the light from anybody.
+func (s *devSession) save(ctx context.Context, now time.Time) error {
+	if s.light.ours == nil || s.light.maybe != nil {
+		// What is there now may be replaced, also if it takes more than one try.
+		segment, err := s.client.LiveSegment(ctx, s.segment)
+		if err != nil {
+			if s.light.ours == nil && s.light.maybe == nil && api.Temporary(err) {
+				s.todo = false // without knowing what is there, a later try could be too late
+				s.failing(err)
+				s.app.Out.Note("Save the file to try again.")
+				return nil
+			}
+			s.lookAt = now.Add(lookEvery)
+			return s.later(err)
+		}
+		s.recovered()
+		s.light.settle(segment.Value)
+		s.light.base = string(segment.Raw)
+	}
+	return s.send(ctx, now)
+}
+
+// put sends text, once. Before another try somebody may have selected something, so look decides about it.
 func (s *devSession) put(ctx context.Context, now time.Time) error {
-	s.sent[hashOf(s.text)] = true
-	s.sentAt, s.bad, s.pending = now, false, false
+	s.light.maybe = s.text
 	answer, err := s.client.RunLive(ctx, s.segment, s.text)
 	if err == nil {
-		return s.accepted(answer)
+		return s.accepted(now, answer)
+	}
+	var refused *api.Error
+	var network *api.NetworkError
+	if errors.As(err, &refused) || (errors.As(err, &network) && !network.Unsure) {
+		s.light.maybe = nil // the device has said no, or did not get it
 	}
 	return err
 }
 
-// accepted is for a version that the device runs now.
-func (s *devSession) accepted(segment api.Result[api.LiveSegment]) error {
-	s.running, s.holds, s.pending = s.text, true, false
-	s.keptAt, s.lookAt = s.sentAt, s.sentAt.Add(lookSoon)
+// accepted is for the version of maybe, which the device has.
+func (s *devSession) accepted(now time.Time, segment api.Result[api.LiveSegment]) error {
+	version := s.light.maybe
+	s.light.ours, s.light.maybe = version, nil
+	s.ran = true
+	if bytes.Equal(version, s.text) {
+		s.todo = false
+	}
+	s.keptAt, s.lookAt = now, now.Add(lookSoon)
 	s.recovered()
-	return s.event(devEvent{Event: "running", Hash: hashOf(s.text), Segment: segment.Raw}, "%s: running", s.watch.path)
+	return s.event(devEvent{Event: "running", Hash: hashOf(version), Segment: segment.Raw}, "%s: running", s.watch.path)
 }
 
-// send sends what was saved.
 func (s *devSession) send(ctx context.Context, now time.Time) error {
-	return s.afterPut(s.put(ctx, now))
+	return s.afterPut(now, s.put(ctx, now))
 }
 
 // afterPut decides what an error means. It returns those that end the session.
-func (s *devSession) afterPut(err error) error {
-	var network *api.NetworkError
+func (s *devSession) afterPut(now time.Time, err error) error {
 	switch {
 	case err == nil:
 		return nil
 	case s.refused(err):
-		s.bad = api.AboutScript(err)
+		s.todo, s.bad = false, api.AboutScript(err)
 		s.recovered()
 		return s.scriptFailed("refused", scriptError(err, s.watch.path, "live"))
-	case !api.Temporary(err):
-		return err
-	case s.holds, errors.As(err, &network) && network.Unsure:
-		// Try again, but look first: maybe it was done, and maybe somebody has selected something since.
-		s.holds, s.pending, s.lookAt = true, true, s.sentAt.Add(lookEvery)
-		s.failing(err)
-		return nil
 	}
-	s.failing(err)
-	s.app.Out.Note("Save the file to try again.")
-	return nil
+	s.lookAt = now.Add(lookEvery)
+	return s.later(err)
 }
 
 // refused tells whether the device said no to this version. The session goes on, for the next one.
@@ -212,7 +268,8 @@ func (*devSession) refused(err error) bool {
 	return api.AboutScript(err) || (errors.As(err, &refused) && refused.Code == "live_in_use")
 }
 
-// look finds out what the segment shows, and keeps the script alive only if that is still ours.
+// look finds out what the segment shows. It keeps the script alive, or sends what is still to be sent, only
+// if nobody else has changed something.
 func (s *devSession) look(ctx context.Context, now time.Time) error {
 	s.lookAt = now.Add(lookEvery)
 	answer, err := s.client.LiveSegment(ctx, s.segment)
@@ -221,39 +278,44 @@ func (s *devSession) look(ctx context.Context, now time.Time) error {
 	}
 	s.recovered()
 	segment := answer.Value
-	arrived := s.pending && segment.Hash == hashOf(s.text)
-	if segment.Live == nil || (!arrived && (s.running == nil || segment.Hash != hashOf(s.running))) {
+	hadNone := s.light.ours == nil
+	version, arrived := s.light.settle(segment)
+	switch {
+	case version == nil && s.todo && hadNone && string(answer.Raw) == s.light.base:
+		return s.send(ctx, now)
+	case version == nil:
 		return s.lost(answer)
-	}
-	if arrived { // the device had got it after all
-		if err := s.accepted(answer); err != nil {
+	case arrived: // the device had got it after all
+		s.light.maybe = version
+		if err := s.accepted(now, answer); err != nil {
 			return err
 		}
 	}
 	if !*segment.Live {
-		return s.failed(ctx, now, segment.LiveError)
+		return s.failed(ctx, now, answer)
 	}
 	if segment.Error == nil {
-		s.works()
+		s.works(version)
 	}
 	switch {
 	case now.Sub(s.keptAt) >= keepEvery: // before a new version, which may fail for longer than 30 s
 		return s.keep(ctx, now)
-	case s.pending:
+	case s.todo:
 		return s.send(ctx, now)
 	}
 	return nil
 }
 
 func (s *devSession) keep(ctx context.Context, now time.Time) error {
-	_, err := s.client.KeepLive(ctx, s.segment, s.running)
+	_, err := s.client.RunLive(ctx, s.segment, s.light.ours)
 	if err == nil {
 		s.keptAt = now
 		return nil
 	}
 	var refused *api.Error
 	if errors.As(err, &refused) && refused.Code == "script_error" {
-		return s.failed(ctx, now, refused.Message) // since the look
+		s.lookAt = now.Add(lookSoon) // it has failed since the look. The next one gets the error
+		return nil
 	}
 	return s.later(err)
 }
@@ -267,69 +329,76 @@ func (s *devSession) later(err error) error {
 	return nil
 }
 
-// failed is for a version that ran and was stopped by the device.
-func (s *devSession) failed(ctx context.Context, now time.Time, message string) error {
-	s.holds = false
-	s.worksNot()
-	if !s.pending && bytes.Equal(s.text, s.running) {
+// failed is for our version if the device has stopped it.
+func (s *devSession) failed(ctx context.Context, now time.Time, segment api.Result[api.LiveSegment]) error {
+	version := s.light.ours
+	s.light.ours, s.light.base = nil, string(segment.Raw)
+	s.worksNot(version)
+	if !s.todo && bytes.Equal(s.text, version) {
 		s.bad = true
 	}
-	err := s.scriptFailed("failed", located(&api.Error{Code: "script_error", Message: message}, s.watch.path, "live"))
-	if err != nil || !s.pending {
+	err := s.scriptFailed("failed", located(&api.Error{Code: "script_error", Message: segment.Value.LiveError}, s.watch.path, "live"))
+	if err != nil || !s.todo {
 		return err
 	}
 	return s.send(ctx, now)
 }
 
-func (s *devSession) works() {
-	if !bytes.Equal(s.good, s.running) {
-		s.good, s.older = s.running, s.good
+func (s *devSession) works(version []byte) {
+	if !bytes.Equal(s.good, version) {
+		s.good, s.older = version, s.good
 	}
 }
 
 // worksNot is for a version that ran, maybe for a while.
-func (s *devSession) worksNot() {
-	if bytes.Equal(s.good, s.running) {
+func (s *devSession) worksNot(version []byte) {
+	if bytes.Equal(s.good, version) {
 		s.good = s.older
 	}
 }
 
 // lost is for when somebody else has the light now. It is not taken back until the next save.
 func (s *devSession) lost(segment api.Result[api.LiveSegment]) error {
-	s.holds, s.pending, s.bad = false, false, false
+	s.todo, s.bad = false, false
 	return s.event(devEvent{Event: "lost", Segment: segment.Raw},
 		"%s: not running, the segment shows %s. Save the file to run it again", s.watch.path, shown(segment.Value))
 }
 
-// end brings back what was selected, if one of our scripts is what runs. After an error it says so only if
-// a script has run.
+// end brings back what was selected, if it is our script that runs. After an error it says so only if one
+// has run.
 func (s *devSession) end(ctx context.Context, afterError bool) error {
-	if len(s.sent) == 0 {
-		return nil
-	}
-	segment, err := s.client.LiveSegment(ctx, s.segment)
-	if err != nil {
-		return stillRunning(err)
-	}
-	if live := segment.Value.Live; live != nil && s.sent[segment.Value.Hash] {
-		if s.running != nil && segment.Value.Hash == hashOf(s.running) {
-			if *live && segment.Value.Error == nil {
-				s.works()
-			} else {
-				s.worksNot()
-			}
-		}
-		if err := s.client.EndLive(ctx, s.segment); err != nil {
+	for try := 0; ; try++ {
+		segment, err := s.client.LiveSegment(ctx, s.segment)
+		if err != nil {
 			return stillRunning(err)
 		}
-		if segment, err = s.client.LiveSegment(ctx, s.segment); err != nil {
-			return err
+		version, arrived := s.light.settle(segment.Value)
+		s.ran = s.ran || arrived
+		if version == nil || !*segment.Value.Live {
+			if version != nil {
+				s.worksNot(version)
+			}
+			if afterError && !s.ran {
+				return nil
+			}
+			return s.event(devEvent{Event: "ended", Segment: segment.Raw}, "Ended. The segment shows %s", shown(segment.Value))
+		}
+		if segment.Value.Error == nil {
+			s.works(version)
+		}
+		// Once, and then the next look decides: by then somebody else may have a script there.
+		if err := s.client.EndLive(ctx, s.segment); err != nil && (!api.Temporary(err) || try == endTries-1) {
+			return stillRunning(err)
+		} else if err != nil {
+			select {
+			case <-ctx.Done():
+				return stillRunning(err)
+			case <-time.After(lookSoon):
+			}
+		} else {
+			s.light.ours = nil
 		}
 	}
-	if afterError && s.running == nil {
-		return nil
-	}
-	return s.event(devEvent{Event: "ended", Segment: segment.Raw}, "Ended. The segment shows %s", shown(segment.Value))
 }
 
 func stillRunning(err error) error {
