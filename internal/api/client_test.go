@@ -113,14 +113,37 @@ func TestChangedIDGetsNoToken(t *testing.T) {
 	}
 }
 
-func TestExpect(t *testing.T) {
-	d := apitest.New(t)
-	c := client(d, api.Options{Token: apitest.Token})
-	c.Expect("ffffffffffff")
-	c.Expect(d.Info.ID) // too late
-	var wrong *api.WrongDeviceError
-	if err := c.CheckToken(t.Context()); !errors.As(err, &wrong) || sentToken(d) {
-		t.Errorf("got %v", err)
+func TestKeepDevice(t *testing.T) {
+	for _, first := range []api.Request{{Method: "GET", Path: "/state"}, {Method: "GET", Path: "/info"}, {Method: "GET", Path: "/auth", Auth: true}} {
+		d := apitest.New(t)
+		c := client(d, api.Options{Token: apitest.Token})
+		c.KeepDevice()
+		if _, err := c.Do(t.Context(), first); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.CheckToken(t.Context()); err != nil {
+			t.Error(err)
+		}
+		if n := strings.Count(strings.Join(paths(d), " "), "/info"); first.Path == "/info" && n != 2 {
+			t.Errorf("%d times /info", n)
+		}
+		before := len(d.Requests())
+		d.Update(func(d *apitest.Device) { d.Info.ID = "ffffffffffff" })
+		var wrong *api.WrongDeviceError
+		if err := c.CheckToken(t.Context()); !errors.As(err, &wrong) {
+			t.Errorf("after %s: got %v", first.Path, err)
+		}
+		if _, err := c.Config(t.Context()); !errors.As(err, &wrong) {
+			t.Errorf("after %s: the config of another device: %v", first.Path, err)
+		}
+		if _, err := c.State(t.Context()); err != nil { // light control does not mind
+			t.Error(err)
+		}
+		for _, r := range d.Requests()[before:] {
+			if r.Header.Get("Authorization") != "" {
+				t.Error("another device got the token")
+			}
+		}
 	}
 }
 

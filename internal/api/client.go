@@ -47,7 +47,8 @@ type Client struct {
 	plain *http.Transport // for everything but the token with ExpectID
 	wait  func(context.Context, time.Duration) error
 
-	mu sync.Mutex
+	mu   sync.Mutex
+	keep bool // see KeepDevice
 }
 
 // New makes a client for a host from ParseHost.
@@ -90,14 +91,13 @@ func oneConnection() *http.Transport {
 // Host is the address of the device.
 func (c *Client) Host() string { return c.host }
 
-// Expect sets the ExpectID of the options, for a command that sends several requests to one device. Without
-// it, another device could answer at the address after a restart. It has no effect if there is an id already.
-func (c *Client) Expect(id string) {
+// KeepDevice is for commands that send several requests to one device: the device that answers the first
+// one is taken for ExpectID, if there is none yet. Without it, another device could have the address later,
+// such as after a restart, or while the user is in an editor.
+func (c *Client) KeepDevice() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.opts.ExpectID == "" {
-		c.opts.ExpectID = id
-	}
+	c.keep = true
 }
 
 // HasToken tells whether requests with Auth can be sent.
@@ -110,6 +110,9 @@ type Request struct {
 	Body   []byte
 	Header http.Header
 	Auth   bool // needs the token
+	// SameDevice: after KeepDevice, the answer must be from the device with ExpectID, as with Auth. For what
+	// a later request with the token depends on.
+	SameDevice bool
 	// Timeout is for one try, with the answer. 0: 15 s.
 	Timeout time.Duration
 	// Progress is told how many bytes of the body were sent, from 0 again with each try. It is called by
@@ -159,7 +162,9 @@ func canRetry(err error) bool {
 }
 
 func (c *Client) try(ctx context.Context, req Request) (*Response, error) {
-	if !req.Auth || c.opts.ExpectID == "" {
+	learn := c.keep && c.opts.ExpectID == ""
+	check := c.opts.ExpectID != "" && (req.Auth || (c.keep && req.SameDevice))
+	if !learn && !check {
 		return c.send(ctx, c.plain, req)
 	}
 	// Another device can be at the address with each new connection. So the token only goes over a
@@ -175,8 +180,14 @@ func (c *Client) try(ctx context.Context, req Request) (*Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	if learn {
+		c.opts.ExpectID = info.Value.ID
+	}
 	if !strings.EqualFold(info.Value.ID, c.opts.ExpectID) {
 		return nil, &WrongDeviceError{Host: c.host, Want: c.opts.ExpectID, Got: info.Value.ID}
+	}
+	if req.reads() && req.Path == infoPath {
+		return answer, nil
 	}
 	return c.send(ctx, checked, req)
 }

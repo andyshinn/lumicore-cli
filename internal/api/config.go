@@ -28,7 +28,7 @@ type SavedConfig struct {
 
 // Config reads the saved config, which can wait for a restart.
 func (c *Client) Config(ctx context.Context) (Result[Config], error) {
-	answer, err := c.Do(ctx, Request{Method: http.MethodGet, Path: configPath})
+	answer, err := c.Do(ctx, Request{Method: http.MethodGet, Path: configPath, SameDevice: true})
 	if err != nil {
 		return Result[Config]{}, err
 	}
@@ -55,5 +55,11 @@ func (c *Client) PutConfig(ctx context.Context, config []byte, etag string) (Res
 	}
 	saved, err := decode[SavedConfig](c, answer)
 	saved.Value.Config.ETag = answer.Header.Get("ETag")
-	return saved, err
+	if err != nil || saved.Value.Config.ETag == "" {
+		return Result[SavedConfig]{}, &AnswerError{
+			Code: "bad_answer", Host: c.host,
+			Text: "accepted the config, but sent something else than expected. The change may have been made",
+		}
+	}
+	return saved, nil
 }

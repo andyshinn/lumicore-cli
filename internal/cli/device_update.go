@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -66,11 +67,10 @@ func (c *DeviceUpdateCmd) Run(app *App) error {
 	if err != nil {
 		return err
 	}
-	before, err := look(app, client)
+	before, err := look(app.Ctx, app, client)
 	if err != nil {
 		return err
 	}
-	client.Expect(before.ID) // another device can have the address after the restart
 	if !before.Firmware.Confirmed {
 		return &output.Error{
 			Exit: output.ExitRefused, Code: "not_confirmed",
@@ -195,9 +195,12 @@ func updateError(code, format string, args ...any) error {
 // install uploads an image and waits until the device runs it for good.
 func install(app *App, client *api.Client, before sight, image []byte, build string) (api.Info, error) {
 	// A download can have taken minutes, in which someone else updated the device.
-	latest, err := look(app, client)
+	latest, err := look(app.Ctx, app, client)
 	if err != nil {
 		return api.Info{}, err
+	}
+	if latest.ID != before.ID {
+		return api.Info{}, &api.WrongDeviceError{Host: client.Host(), Want: before.ID, Got: latest.ID}
 	}
 	if latest.Firmware != before.Firmware {
 		return api.Info{}, updateError("other_build", "the device was updated by someone else meanwhile. Nothing was sent")
@@ -221,51 +224,50 @@ func install(app *App, client *api.Client, before sight, image []byte, build str
 }
 
 func waitForBuild(app *App, client *api.Client, before sight, build string, accepted bool) (api.Info, error) {
-	running := false         // the new firmware was seen
-	var same time.Time       // since when the device answers with the old one
-	giveUp := func() error { // on Ctrl-C
-		return &output.Error{
-			Exit: output.ExitInterrupted, Code: "interrupted",
-			Message: "interrupted. The device goes on without this program. See what it runs with: lumicore device info",
-		}
-	}
-	for end := app.clock.Now().Add(updateTimeout); app.clock.Now().Before(end); {
-		if app.clock.Wait(app.Ctx, 2*time.Second) != nil {
-			return api.Info{}, giveUp()
-		}
-		now, err := look(app, client)
-		if app.Ctx.Err() != nil {
-			return api.Info{}, giveUp()
-		}
+	running := false   // the new firmware was seen
+	var same time.Time // since when the device answers with the old one
+	var after api.Info
+	done, err := app.poll(2*time.Second, updateTimeout, func(ctx context.Context) (bool, error) {
+		now, err := look(ctx, app, client)
 		if err != nil || now.ID != before.ID {
-			continue
+			return false, nil //nolint:nilerr // it does not answer yet
 		}
 		if now.Firmware.Slot == before.Firmware.Slot {
 			switch {
 			case now.restartedSince(before) && (accepted || running):
-				return api.Info{}, updateError("rolled_back",
+				return false, updateError("rolled_back",
 					"rolled back: the new firmware did not work, and the device runs its previous one again, build %s", now.Firmware.Build)
 			case now.restartedSince(before):
-				return api.Info{}, updateError("not_updated", "not updated: the device restarted and runs its previous firmware")
+				return false, updateError("not_updated", "not updated: the device restarted and runs its previous firmware")
 			case same.IsZero():
 				same = now.answered
 			case !accepted && now.answered.Sub(same) >= settleTime:
-				return api.Info{}, updateError("not_updated", "not updated: the connection broke, and the device keeps its firmware. Try again")
+				return false, updateError("not_updated", "not updated: the connection broke, and the device keeps its firmware. Try again")
 			}
-			continue
+			return false, nil
 		}
 		if now.Firmware.Build != build {
-			return api.Info{}, updateError("other_build", "the device runs another build than the one that was sent: %s", now.Firmware.Build)
+			return false, updateError("other_build", "the device runs another build than the one that was sent: %s", now.Firmware.Build)
 		}
 		if now.Firmware.Confirmed {
-			return now.Info, nil
+			after = now.Info
+			return true, nil
 		}
 		if !running {
 			app.Out.Note("The new firmware runs. The device keeps it once it has been reachable for 30 seconds")
 			running = true
 		}
-	}
-	if !accepted && !running {
+		return false, nil
+	})
+	switch {
+	case app.Ctx.Err() != nil:
+		return api.Info{}, &output.Error{
+			Exit: output.ExitInterrupted, Code: "interrupted",
+			Message: "interrupted. The device goes on without this program. See what it runs with: lumicore device info",
+		}
+	case done || err != nil:
+		return after, err
+	case !accepted && !running:
 		return api.Info{}, updateError("update_unknown", "it is not known whether the device was updated: it does not answer. "+
 			"Look later with: lumicore device info")
 	}

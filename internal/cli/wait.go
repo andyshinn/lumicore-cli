@@ -33,9 +33,9 @@ type sight struct {
 	asked, answered time.Time
 }
 
-func look(app *App, client *api.Client) (sight, error) {
+func look(ctx context.Context, app *App, client *api.Client) (sight, error) {
 	asked := app.clock.Now()
-	info, err := client.Info(app.Ctx)
+	info, err := client.Info(ctx)
 	return sight{info.Value, asked, app.clock.Now()}, err
 }
 
@@ -47,6 +47,32 @@ func (s sight) restartedSince(before sight) bool {
 	return s.UptimeS+inaccuracy < least
 }
 
+// poll calls look every pause until that is done, and tells whether it was within the time. The request that
+// runs at the end of the time is stopped. The error is that of look, or that of app.Ctx after Ctrl-C.
+func (a *App) poll(pause, timeout time.Duration, look func(context.Context) (done bool, err error)) (bool, error) {
+	for end := a.clock.Now().Add(timeout); ; {
+		if err := a.clock.Wait(a.Ctx, min(pause, end.Sub(a.clock.Now()))); err != nil {
+			return false, err
+		}
+		left := end.Sub(a.clock.Now())
+		if left <= 0 {
+			return false, nil
+		}
+		ctx, cancel := context.WithTimeout(a.Ctx, left)
+		done, err := look(ctx)
+		ended := ctx.Err() != nil
+		cancel()
+		switch {
+		case a.Ctx.Err() != nil:
+			return false, a.Ctx.Err()
+		case done || err != nil:
+			return done, err
+		case ended:
+			return false, nil
+		}
+	}
+}
+
 const (
 	restartTimeout = 60 * time.Second
 	// If the device answers this long after a request that broke and has not restarted, it will not. It
@@ -56,11 +82,11 @@ const (
 
 // restart restarts the device and waits until it answers again. It returns what the device says then.
 func restart(app *App, client *api.Client) (api.Info, error) {
-	before, err := look(app, client)
+	client.KeepDevice()
+	before, err := look(app.Ctx, app, client)
 	if err != nil {
 		return api.Info{}, err
 	}
-	client.Expect(before.ID)
 	broken := client.Restart(app.Ctx)
 	if broken != nil && !isUnsure(broken) {
 		return api.Info{}, broken
@@ -68,27 +94,27 @@ func restart(app *App, client *api.Client) (api.Info, error) {
 	app.Out.Note("Waiting for the restart")
 	answered := false
 	var same time.Time
-	for end := app.clock.Now().Add(restartTimeout); app.clock.Now().Before(end); {
-		if err := app.clock.Wait(app.Ctx, time.Second); err != nil {
-			return api.Info{}, err
-		}
-		now, err := look(app, client)
-		if app.Ctx.Err() != nil {
-			return api.Info{}, app.Ctx.Err()
-		}
+	var after api.Info
+	done, err := app.poll(time.Second, restartTimeout, func(ctx context.Context) (bool, error) {
+		now, err := look(ctx, app, client)
 		if err != nil || now.ID != before.ID {
-			continue
+			return false, nil //nolint:nilerr // it does not answer yet
 		}
 		if now.restartedSince(before) {
-			return now.Info, nil
+			after = now.Info
+			return true, nil
 		}
 		answered = true
 		if same.IsZero() {
 			same = now.answered
 		}
 		if broken != nil && now.answered.Sub(same) >= settleTime {
-			return api.Info{}, broken
+			return false, broken
 		}
+		return false, nil
+	})
+	if done || err != nil {
+		return after, err
 	}
 	if answered {
 		return api.Info{}, &output.Error{

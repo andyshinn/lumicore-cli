@@ -89,8 +89,7 @@ func TestConfigConflict(t *testing.T) {
 	}
 	for i, args := range [][]string{{"config", "set", "led_count=30"}, {"config", "apply", file}} {
 		meanwhile := func(d *apitest.Device) { d.Config.CurrentLimitMA = 900 + i }
-		// The first request is the read, so the change comes with the second.
-		d.Next(apitest.Pass, thenChange(d, meanwhile))
+		at(d, "PUT", "/config", thenChange(d, meanwhile))
 		s.fails(output.ExitConflict, "config_changed", args...)
 		if c := configOf(d); c.LEDCount != 60 || c.CurrentLimitMA != 900+i {
 			t.Errorf("%v: the config is %+v", args, c)
@@ -279,6 +278,37 @@ func TestConfigEditConflict(t *testing.T) {
 		t.Errorf("got %+v", r)
 	}
 	d.Stop()
+}
+
+// While the user edits, another device gets the address.
+func TestConfigEditOtherDevice(t *testing.T) {
+	d := apitest.New(t)
+	before := 0
+	s := editing(t, d, func(text string) string {
+		d.Update(func(d *apitest.Device) { d.Info.ID = "ffffffffffff" })
+		before = len(d.Requests())
+		return replaceText(`"led_count": 60`, `"led_count": 30`)(text)
+	})
+	r := s.run("config", "edit")
+	if !strings.Contains(r.err, "is device ffffffffffff") || !strings.Contains(kept(t, r), `"led_count": 30`) || configOf(d).LEDCount != 60 {
+		t.Errorf("got %+v", r)
+	}
+	for _, r := range d.Requests()[before:] {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("the other device got the token")
+		}
+	}
+}
+
+func TestConfigSaveWithoutETag(t *testing.T) {
+	d := apitest.New(t)
+	for _, body := range []string{`{"config":{},"restart_required":true}`, `{`} {
+		at(d, "PUT", "/config", apitest.Answer(200, nil, body))
+		r := tokenSession(t, d).fails(output.ExitError, "bad_answer", "config", "set", "led_count=30", "--restart")
+		if !strings.Contains(r.err, "The change may have been made") || count(d, "POST", "/restart") != 0 {
+			t.Errorf("got %s", r.err)
+		}
+	}
 }
 
 func TestConfigEditNeeds(t *testing.T) {

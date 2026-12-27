@@ -3,13 +3,16 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/andyshinn/lumicore-cli/internal/api"
 	"github.com/andyshinn/lumicore-cli/internal/apitest"
 	"github.com/andyshinn/lumicore-cli/internal/output"
 	"github.com/andyshinn/lumicore-cli/internal/release"
@@ -48,7 +51,7 @@ func TestDeviceRestart(t *testing.T) {
 	d := apitest.New(t)
 	s := tokenSession(t, d)
 	s.golden(d, "device_restart", "device", "restart")
-	d.Next(apitest.Pass, apitest.Pass, d.Lose())
+	at(d, "POST", "/restart", d.Lose())
 	s.must("device", "restart") // the answer was lost, but it restarted
 	d.Update(func(d *apitest.Device) { d.ClearFaults() })
 	on(t, d).fails(output.ExitToken, "no_token", "device", "restart")
@@ -57,15 +60,15 @@ func TestDeviceRestart(t *testing.T) {
 func TestDeviceRestartFails(t *testing.T) {
 	d := apitest.New(t)
 	s := tokenSession(t, d)
-	d.Next(apitest.Pass, apitest.Pass, apitest.Drop)
+	at(d, "POST", "/restart", apitest.Drop)
 	s.fails(output.ExitUnreachable, "unreachable", "device", "restart")
 	restarting := apitest.Answer(200, nil, `{"restarting":true}`)
-	d.Next(apitest.Pass, apitest.Pass, restarting)
+	at(d, "POST", "/restart", restarting)
 	s.fails(output.ExitError, "not_restarted", "device", "restart")
 
 	d = apitest.New(t)
 	s = tokenSession(t, d)
-	d.Next(apitest.Pass, apitest.Pass, func(w http.ResponseWriter, r apitest.Request) bool {
+	at(d, "POST", "/restart", func(w http.ResponseWriter, r apitest.Request) bool {
 		d.Info.ID = "ffffffffffff" // the address moves to another device
 		return restarting(w, r)
 	})
@@ -129,36 +132,24 @@ func TestDeviceUpdateFailures(t *testing.T) {
 	s.golden(d, "device_update_rolled_back", "device", "update", "--version", "v0.2.0")
 }
 
-// faultAtUpload lets a fault answer the upload and nothing before it.
-func faultAtUpload(d *apitest.Device, fault apitest.Fault) {
-	d.Update(func(d *apitest.Device) { d.ClearFaults() })
-	find := func(w http.ResponseWriter, r apitest.Request) bool {
-		if r.Path == "/ota" {
-			return fault(w, r)
-		}
-		return false
-	}
-	d.Next(find, find, find, find, find, find)
-}
-
 func TestDeviceUpdateBrokenConnection(t *testing.T) {
 	file := imageFile(t, goodImage())
 	update := func(d *apitest.Device) *session { return tokenSession(t, d) }
 	args := []string{"device", "update", "--file", file}
 
 	d := apitest.New(t)
-	faultAtUpload(d, d.Lose()) // it had everything
+	at(d, "POST", "/ota", d.Lose()) // it had everything
 	update(d).must(args...)
 
 	d = apitest.New(t)
-	faultAtUpload(d, apitest.Drop)
+	at(d, "POST", "/ota", apitest.Drop)
 	r := update(d).fails(output.ExitUpdate, "not_updated", args...)
 	if !strings.Contains(r.err, "keeps its firmware") {
 		t.Error(r.err)
 	}
 
 	d = apitest.New(t)
-	faultAtUpload(d, func(w http.ResponseWriter, r apitest.Request) bool {
+	at(d, "POST", "/ota", func(w http.ResponseWriter, r apitest.Request) bool {
 		d.Restart()
 		return apitest.Drop(w, r)
 	})
@@ -169,7 +160,7 @@ func TestDeviceUpdateBrokenConnection(t *testing.T) {
 
 	d = apitest.New(t)
 	d.NewFirmware = apitest.NoWiFi
-	faultAtUpload(d, d.Lose())
+	at(d, "POST", "/ota", d.Lose())
 	update(d).fails(output.ExitUpdate, "update_unknown", args...)
 }
 
@@ -212,6 +203,98 @@ func TestDeviceUpdateBySomeoneElse(t *testing.T) {
 	s.fails(output.ExitUpdate, "other_build", "device", "update", "--file", file)
 	if n := count(d, "POST", "/ota"); n != 0 {
 		t.Errorf("%d uploads", n)
+	}
+}
+
+// The address can move to another device at any time. It gets neither the token nor the image.
+func TestDeviceUpdateOtherDevice(t *testing.T) {
+	file := imageFile(t, goodImage())
+	args := []string{"device", "update", "--file", file}
+	moves := func(d *apitest.Device) apitest.Fault {
+		return thenChange(d, func(d *apitest.Device) { d.Info.ID = "ffffffffffff" })
+	}
+	// After the token was checked: before the second look, and between that and the upload.
+	for passes := range 2 {
+		d := apitest.New(t)
+		var faults []apitest.Fault
+		for range 3 + passes { // /info, then /info and /auth
+			faults = append(faults, apitest.Pass)
+		}
+		d.Next(append(faults, moves(d))...)
+		tokenSession(t, d).fails(output.ExitError, "wrong_device", args...)
+		if n := count(d, "POST", "/ota"); n != 0 {
+			t.Errorf("%d uploads", n)
+		}
+	}
+	// After the upload: that device never confirms.
+	d := apitest.New(t)
+	at(d, "POST", "/ota", func(w http.ResponseWriter, r apitest.Request) bool {
+		d.Info.ID = "ffffffffffff"
+		return false
+	})
+	tokenSession(t, d).fails(output.ExitUpdate, "not_confirmed", args...)
+}
+
+// During a download, which has no request to the device.
+func TestDeviceUpdateOtherDeviceAfterDownload(t *testing.T) {
+	d := apitest.New(t)
+	s := tokenSession(t, d)
+	s.releases = releases(t)
+	d.Next(apitest.Pass, apitest.Pass, apitest.Pass, thenChange(d, func(d *apitest.Device) {
+		d.Info.ID, d.Info.Firmware.Build = "ffffffffffff", "ffffffffffffffff" // the id counts first
+	}))
+	s.fails(output.ExitError, "wrong_device", "device", "update")
+	for _, r := range d.Requests()[3:] {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("the other device got the token")
+		}
+	}
+}
+
+// stalling is an app with the real clock, and a device that takes requests and never answers.
+func stalling(t *testing.T) (*App, *api.Client, context.CancelFunc) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	return &App{Ctx: ctx, clock: realClock()}, api.New(strings.TrimPrefix(server.URL, "http://"), api.Options{}), cancel
+}
+
+func TestPollKeepsItsTime(t *testing.T) {
+	app, client, _ := stalling(t)
+	start, looks := time.Now(), 0
+	done, err := app.poll(10*time.Millisecond, 200*time.Millisecond, func(ctx context.Context) (bool, error) {
+		looks++
+		_, err := look(ctx, app, client)
+		if err == nil {
+			t.Error("it answered")
+		}
+		return false, nil
+	})
+	if took := time.Since(start); done || err != nil || looks != 1 || took < 200*time.Millisecond || took > 5*time.Second {
+		t.Errorf("got %v, %v after %v and %d looks", done, err, took, looks)
+	}
+	// The pause does not go beyond the end either, and nothing is asked after it.
+	start = time.Now()
+	done, err = app.poll(time.Hour, 20*time.Millisecond, func(context.Context) (bool, error) {
+		t.Error("it looked after the end")
+		return true, nil
+	})
+	if done || err != nil || time.Since(start) > 5*time.Second {
+		t.Errorf("got %v, %v", done, err)
+	}
+}
+
+func TestPollStopsAtCtrlC(t *testing.T) {
+	app, client, cancel := stalling(t)
+	done, err := app.poll(time.Millisecond, time.Hour, func(ctx context.Context) (bool, error) {
+		time.AfterFunc(20*time.Millisecond, cancel)
+		_, _ = look(ctx, app, client)
+		return false, nil
+	})
+	if done || !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v, %v", done, err)
 	}
 }
 

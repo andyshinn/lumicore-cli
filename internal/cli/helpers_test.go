@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -79,6 +80,21 @@ func (s *session) readConfig() string {
 		s.t.Fatal(err)
 	}
 	return string(text)
+}
+
+// at lets a fault answer the first request for a path, and nothing before it.
+func at(d *apitest.Device, method, path string, fault apitest.Fault) {
+	d.Update(func(d *apitest.Device) { d.ClearFaults() })
+	done := false
+	for range 20 {
+		d.Next(func(w http.ResponseWriter, r apitest.Request) bool {
+			if done || r.Method != method || r.Path != path {
+				return false
+			}
+			done = true
+			return fault(w, r)
+		})
+	}
 }
 
 type result struct {

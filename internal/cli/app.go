@@ -63,13 +63,17 @@ func (a *App) Client() (*api.Client, error) {
 }
 
 // TokenClient is Client for commands that need the token. Without one it fails before anything is
-// sent, so call it first.
+// sent, so call it first. All requests of the command with the token go to the device that answers first.
 func (a *App) TokenClient() (*api.Client, error) {
 	client, err := a.Client()
-	if err == nil && !client.HasToken() {
+	if err != nil {
+		return nil, err
+	}
+	if !client.HasToken() {
 		return nil, api.ErrNoToken
 	}
-	return client, err
+	client.KeepDevice()
+	return client, nil
 }
 
 // Confirm asks before something is deleted or replaced, unless --yes was given.
