@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Token is the token of each new Device. It is made up.
@@ -44,6 +45,10 @@ type Device struct {
 	// C1: effects, segments, palettes, presets, relays
 
 	// C2: live scripts
+	Scripts  []Script
+	Selected string // the effect that is selected
+	Live     *Live  // nil: none
+	Now      func() time.Time
 
 	// C3: config, restart, update
 
@@ -77,6 +82,8 @@ func New(t testing.TB) *Device {
 	d.power = newPower(d)
 	d.routes = append(d.routes, configRoutes()...)
 	d.routes = append(d.routes, updateRoutes()...)
+	d.Scripts, d.Selected, d.Now = newScripts(), "fire", time.Now
+	d.routes = append(d.routes, scriptRoutes()...)
 
 	d.server = httptest.NewServer(http.HandlerFunc(d.serve))
 	t.Cleanup(d.server.Close)

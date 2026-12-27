@@ -4,6 +4,7 @@
 
 ```bash
 mise install && mise run build
+./lumicore device discover
 ./lumicore state set --power off --host lumicore.local
 ./lumicore --help
 ```

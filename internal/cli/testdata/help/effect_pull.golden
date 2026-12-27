@@ -1,0 +1,18 @@
+Usage: lumicore effect pull <slug> [flags]
+
+Download a script.
+
+Arguments:
+  <slug>    Name of the effect.
+
+Flags:
+  -h, --help               Show context-sensitive help.
+      --host=ADDRESS       Address of the device ($LUMICORE_HOST).
+      --profile=NAME       Use the device of this profile ($LUMICORE_PROFILE).
+      --token-file=PATH    Read the token of the device from this file, - for
+                           stdin (or $LUMICORE_TOKEN).
+      --json               Write JSON ($LUMICORE_JSON=1).
+      --yes                Do not ask before deleting or replacing something.
+      --debug              Show the requests on stderr, without the token.
+
+  -o, --output=FILE        Write to this file instead of stdout.

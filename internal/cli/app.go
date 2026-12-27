@@ -6,8 +6,10 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/andyshinn/lumicore-cli/internal/api"
+	"github.com/andyshinn/lumicore-cli/internal/discover"
 	"github.com/andyshinn/lumicore-cli/internal/output"
 	"github.com/andyshinn/lumicore-cli/internal/profile"
 	"github.com/andyshinn/lumicore-cli/internal/release"
@@ -23,6 +25,9 @@ type Env struct {
 	Clock    *Clock
 	Releases *release.Source
 	Edit     func(env Env, path string) error
+	OS       string // as runtime.GOOS
+	// Browse is discover.Browse.
+	Browse func(ctx context.Context, window time.Duration, log discover.Log) ([]discover.Device, error)
 }
 
 // App is what each command's Run gets.

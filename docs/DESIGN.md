@@ -1,7 +1,7 @@
 # Lumicore CLI — Design
 
 **First written:** 2026-12-27
-**Status:** C0 and C3 are done (2026-12-27).
+**Status:** C0, C2, C3 and C5 are done (2026-12-27).
 **Goal:** One binary, `lumicore`, to flash, set up, control and update a Lumicore LED controller and to develop
 effects for it, for people, scripts and agents.
 
@@ -54,7 +54,7 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | `preset list`, `save <name>`, `apply <name>`, `rename <old> <new>`, `delete <name>` | FW §6.7 |
 | `relay list`, `relay set <n> <on\|off>` | FW §6.2 |
 | `config get [key]`, `config set <key=value>... [--restart]` **T**, `config edit [--restart]` **T**, `config apply <file> [--restart \| --dry-run]` **T** | Device config (§5.3) |
-| `device discover` | Lists devices found with mDNS |
+| `device discover` | Lists devices found with mDNS (§5.2) |
 | `device info`, `device restart` **T** | `restart` ends when the device answers again, after 60 s at most |
 | `device update [--version V \| --pre \| --file F]` **T** | Update over Wi-Fi (§5.4) |
 | `usb list` | Serial ports |
@@ -92,12 +92,12 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | 0 | Done |
 | 1 | Any other error. Also: another device than the profile's answers (`wrong_device`), an answer that is not Lumicore's, a "no" to a question |
 | 2 | Wrong usage, also no host |
-| 3 | The device cannot be reached, or the port cannot be opened |
+| 3 | The device cannot be reached, or the port cannot be opened. Also: there is no network to look for devices in |
 | 4 | Token missing or wrong |
 | 5 | The device refused the request, or the CLI found out before that it would, with the same `code` |
 | 6 | The config was changed by someone else (412) |
 | 7 | The update was not confirmed or was rolled back, or the device does not run the new firmware for another reason |
-| 130 | Stopped with Ctrl-C |
+| 130 | Stopped with Ctrl-C. Not `effect dev`, which ends that way (§6.2) |
 
 Commands, JSON fields and exit codes are an interface: tests cover them, and they change only with a note in the release.
 Fields can be added.
@@ -173,12 +173,54 @@ One package, `internal/api`, is the only code that speaks HTTP to a device.
 
 ### 5.2 Discovery and `.local` names
 
-- `device discover` browses `_lumicore._tcp` for 3 s and shows name, address, version and `id` (FW §6.1), with a line to copy
-  for `profile add`.
-- Without cgo, Go's resolver on Linux does not use the system's mDNS, so `lumicore.local` would fail there. The
-  CLI resolves `.local` names itself if the system cannot. (unverified on each platform)
-- macOS may ask for local network permission for the terminal. If nothing is found, the text says so.
-- The mDNS library is chosen in C5, after a trial on macOS, Linux and Windows.
+**`device discover`** asks for `_lumicore._tcp` for 3 s and shows name, `id`, address, host and version (FW §6.1), with a line to
+copy for `profile add` for each device.
+
+- The `id` identifies a device. Names and hosts do not: two devices can have the same name, and mDNS then gives one of them a suffix, not
+  always the same one. So what each sender says is kept apart, and never joined by name.
+- An announcement without a valid `id`, port or IPv4 address is left out, which `--debug` shows. The same `id` at two addresses is
+  listed twice, with a warning.
+- The line for `profile add` has the address, because it is unique. Its name for the profile has only letters, digits and dashes, because
+  the device's name can come from anybody and the line ends up in a shell. No two lines have the same name.
+- To find nothing is exit code 0 and `{"devices": []}`. The possible reasons go to stderr, on macOS also the permission for the local
+  network. If no question can be sent, that is `unreachable`, exit code 3. macOS should do this without the permission. (unverified)
+
+**`.local` names** go to the system first. If it says no, or nothing for 500 ms, the CLI asks with mDNS itself, on each platform. This is needed
+on Linux: without cgo, Go does not use the system's mDNS there.
+
+- Only names with one label before `.local`, as in FW §6.1. Others can be from a DNS server.
+- The system gets the name with a dot at the end, so that a search domain cannot turn it into `lumicore.local.example.org`.
+- If the system knows several addresses, they are tried in its order, within 5 s together, until one accepts a connection. The `id` is then checked
+  on this connection. Nothing that was sent is repeated at the next address.
+- An mDNS answer that was used is kept for its TTL, up to 2 minutes and only in memory, because each request with the token is a new connection. If nothing accepts
+  a connection there, it is asked for again.
+- None of this says who is at the address. The check of the `id` in §4 is on the connection itself, after the name was resolved.
+
+**How it asks.** Each interface with an IPv4 address gets two sockets, except loopback and VPNs, and each question goes out from both, once per second:
+
+- One with a port of its own, to which devices answer directly. It works if port 5353 is not shared, and should get through the Windows firewall. (unverified)
+- One on the shared port 5353, where devices answer to all. Firewalls on Linux often let only that through. (unverified)
+- Repeating is necessary: in 8 rounds with two boards, single questions were often lost, but both boards had answered within 1.7 s in 7 of them.
+  A run asks three times, so one lost packet cannot make the list empty. A device that has just restarted can still be missing.
+- There are no questions over IPv6, because the firmware has no IPv6 address.
+- Answers from outside of the networks of this computer are dropped (RFC 6762 §11).
+
+Tried on 2026-12-27: macOS, and the static binary (arm64) in a Linux container with a program that carried the mDNS packets between the container's
+network and the real one. Both found a real board and reached it by its `.local` name. Not tried: Linux directly in the network of the
+board, Linux with a firewall or a running Avahi, Windows, and macOS without the permission.
+
+**Library** (compared on 2026-12-27). `internal/discover` asks itself, with `github.com/miekg/dns` for the packets and `golang.org/x/net/ipv4` for the
+choice of the interface. Both are BSD-3-Clause and need no cgo.
+
+| | Last change | Why not |
+|---|---|---|
+| `hashicorp/mdns` | 2026-12, MIT | One interface per query. Asks once. Joins records by name and by host, so two devices with the same name become one. No lookup of host names |
+| `brutella/dnssd` | 2026-02, MIT | Only port 5353. Joins by name. Asks once. No lookup of host names |
+| `grandcat/zeroconf`, `libp2p/zeroconf` | 2023-12, 2025-08, MIT | Hardly maintained. Only port 5353. Joins by name |
+| `pion/mdns` | 2026-11, MIT | Looks up names and services, but uses `dnsmessage` of `golang.org/x/net`, which refuses a packet with a dot in the name of a device ("Desk v1.2") |
+| `corecloser/go-mdns` | 2026-12, v0.1.0 | New, and without users |
+
+Version 1 of `miekg/dns` only gets fixes; version 2 is on Codeberg. That is enough for packets that have not changed in years, and only one package uses it.
 
 ### 5.3 Config
 
@@ -238,23 +280,44 @@ If the connection breaks at the request, it looks for a restart too, for 6 s, be
 
 - The slug is the file name without `.lua`, or `--slug`. Built-in slugs cannot be replaced.
 - If the catalogue has the same `hash` already, nothing is sent.
-- A `script_error` is printed as `fire2.lua:12: message`, so that editors can jump to it.
+- A `script_error` is printed as `fire2.lua:12: message`, with the path as it was given and without `error:` before it, so that
+  editors can jump to it. With `--json` the message is the same, and `line` is a field.
+- `effect pull` writes the script to stdout byte for byte, or escaped if that is a terminal. With `-o` it asks before it replaces a
+  different file, and replaces it only when the new one is complete. What is not a regular
+  file, such as a pipe or a device, is refused, except the null device. `--json` has `slug`, `hash` and `source`, or `file` with `-o`.
 
 ### 6.2 Dev
 
 `effect dev fire2.lua` runs the script on the segment with `PUT /segments/{n}/live` and again on each save. Nothing is stored
 on the device until `effect push`.
 
-- It watches the directory, because many editors replace the file instead of writing to it. Saves close together count as one.
+- It looks at the file 10 times a second, and reads it when two looks in a row see the same change. So it notices editors that
+  replace the file instead of writing to it, does not read one that is still being written, and saves close together count as one. This needs no library,
+  and works on network drives. (It was to watch the directory with events of the system.)
+- A save without a change does nothing, except after the light was lost (below).
 - A refused script leaves the last good version running. Its error is printed in the format of §6.1; the device calls the
-  script `live`, so the CLI puts the file name in its place.
+  script `live`, so the CLI puts the file name in its place. The session can also start with a broken script.
 - The device ends a live script 30 s after the last `PUT`. So the CLI repeats it every 10 s, but **looks first** with
   `GET /segments/{n}`: if somebody has selected something else meanwhile, it does not take the light back. It says so and waits for the next save.
+- The session knows one owner of the light at a time: the version that it saw or was told last, or nobody. A `PUT` or `DELETE` for a live script is
+  sent only once, also if the device is `busy`, and it looks again before each further try. A new version is sent again
+  only if the segment still shows what it showed when the file was saved.
+- **Limits.** The API has no conditional `PUT` or `DELETE`, so somebody's change in the few milliseconds between the look and the request
+  is overwritten. And two clients with exactly the same script cannot be told apart, because only its hash is known.
 - It reads the segment once per second. `live_error` is printed once. A script that failed is not sent again until it changes.
+- If the device does not answer for a while, the session goes on, with one warning. If the device cannot be reached at the start, the command fails.
 - Values changed with `segment set <n> -p` meanwhile are kept by the device between versions. While a script is live, `effect` is
   `null` and the device has no schema for it, so `segment set` sends the values as JSON types and lets the device check them.
-- On Ctrl-C it sends `DELETE`, and the previous effect returns with its values. If the CLI is killed, the device does that after 30 s.
-- `--push` stores the last good version at the end.
+- On Ctrl-C it sends `DELETE`, and the previous effect returns with its values. A request that runs may finish first, for up to 3 s,
+  so that it cannot start the script afterwards. The script of somebody else is left alone, also if it is an earlier version of this one.
+  After a version that failed nothing has to be ended, and the device forgets its error after 30 s. If the CLI is killed, the device ends the script after 30 s.
+- **Ctrl-C is the normal end, so the exit code is 0**, also for `SIGTERM`. It is 130 only before the script was first sent. If the script
+  could not be ended or stored, that error gives the exit code.
+- `--push` stores the last good version at the end: the last one that was seen to run without an error. If there is none, the
+  code is `nothing_to_push`. The name of a built-in effect is refused at the start.
+- With `--json` each line has an `event`: `running` (with `hash` and `segment`), `refused` and `failed` (with `error`), `lost` and `ended` (with
+  `segment`) and `pushed` (with `effect`). Errors of the script are events on stdout, because they do not end the command.
+- Firmware without live scripts is named in the error.
 
 ### 6.3 Check (after the first release)
 
@@ -327,7 +390,7 @@ internal/apitest/    fake device for tests
 internal/profile/    config file, choice of host and token
 internal/output/     tables, JSON, errors, prompts
 internal/release/    firmware releases: download, checksums, cache
-internal/discover/   mDNS
+internal/discover/   mDNS: devices and .local names. Used by cli and api
 internal/serial/     ports, Improv, token line
 internal/flash/      wrapper around espflasher
 ```

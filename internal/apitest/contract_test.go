@@ -61,6 +61,15 @@ func TestContract(t *testing.T) {
 		{"PATCH", "/state", "", `{"transitions":{"dither":"on"}}`, 400, "invalid_value", "transitions.dither"},
 		{"PATCH", "/state", "", `{"transitions":{"interrupt":null}}`, 400, "invalid_type", "transitions.interrupt"},
 		{"PATCH", "/state", "", strings.Repeat(" ", 1025), 413, "body_too_large", nil},
+		{"GET", "/effects", "", "", 200, "", nil},
+		{"GET", "/effects/nope/source", "", "", 404, "not_found", nil},
+		{"PUT", "/effects/x", "", "--", 401, "unauthorized", nil},
+		{"DELETE", "/effects/x", "", "", 401, "unauthorized", nil},
+		{"GET", "/segments/0", "", "", 200, "", nil},
+		{"GET", "/segments/9", "", "", 404, "not_found", nil},
+		{"GET", "/segments/0/live", "", "", 405, "method_not_allowed", nil},
+		{"PUT", "/segments/0/live", "", "--", 401, "unauthorized", nil},
+		{"DELETE", "/segments/0/live", "", "", 401, "unauthorized", nil},
 	}
 	for _, test := range tests {
 		t.Run(test.method+" "+test.path+" "+strings.TrimSpace(test.body), func(t *testing.T) {

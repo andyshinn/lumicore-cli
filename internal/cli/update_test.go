@@ -46,7 +46,7 @@ func goodImage() []byte { return releasetest.Image(releasetest.ESP32, "0.2.0", n
 
 func TestDeviceRestart(t *testing.T) {
 	d := apitest.New(t)
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	s.golden(d, "device_restart", "device", "restart")
 	d.Next(apitest.Pass, apitest.Pass, d.Lose())
 	s.must("device", "restart") // the answer was lost, but it restarted
@@ -56,7 +56,7 @@ func TestDeviceRestart(t *testing.T) {
 
 func TestDeviceRestartFails(t *testing.T) {
 	d := apitest.New(t)
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	d.Next(apitest.Pass, apitest.Pass, apitest.Drop)
 	s.fails(output.ExitUnreachable, "unreachable", "device", "restart")
 	restarting := apitest.Answer(200, nil, `{"restarting":true}`)
@@ -64,7 +64,7 @@ func TestDeviceRestartFails(t *testing.T) {
 	s.fails(output.ExitError, "not_restarted", "device", "restart")
 
 	d = apitest.New(t)
-	s = withToken(t, d)
+	s = tokenSession(t, d)
 	d.Next(apitest.Pass, apitest.Pass, func(w http.ResponseWriter, r apitest.Request) bool {
 		d.Info.ID = "ffffffffffff" // the address moves to another device
 		return restarting(w, r)
@@ -74,7 +74,7 @@ func TestDeviceRestartFails(t *testing.T) {
 
 func TestDeviceUpdateFile(t *testing.T) {
 	d := apitest.New(t)
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	file := imageFile(t, goodImage())
 	args := []string{"device", "update", "--file", file}
 	r := s.must(append(args, "--json")...)
@@ -89,14 +89,14 @@ func TestDeviceUpdateFile(t *testing.T) {
 	if r := s.must(args...); !strings.Contains(r.out, "Nothing to do: the device runs this build already") {
 		t.Errorf("got %+v", r)
 	}
-	if n := countRequests(d, "POST", "/ota"); n != 1 {
+	if n := count(d, "POST", "/ota"); n != 1 {
 		t.Errorf("%d uploads", n)
 	}
 }
 
 func TestDeviceUpdateReports(t *testing.T) {
 	d := apitest.New(t)
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	s.releases = releases(t)
 	s.golden(d, "device_update", "device", "update") // the second time there is nothing to do
 }
@@ -115,7 +115,7 @@ func TestDeviceUpdateFailures(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			d := apitest.New(t)
 			d.NewFirmware = test.firmware
-			withToken(t, d).fails(output.ExitUpdate, test.code, "device", "update", "--file", imageFile(t, goodImage()))
+			tokenSession(t, d).fails(output.ExitUpdate, test.code, "device", "update", "--file", imageFile(t, goodImage()))
 			d.Advance(10 * time.Minute)
 			if d.Info.Firmware.Slot != "ota_0" || !d.Info.Firmware.Confirmed {
 				t.Errorf("the firmware is %+v", d.Info.Firmware)
@@ -124,7 +124,7 @@ func TestDeviceUpdateFailures(t *testing.T) {
 	}
 	d := apitest.New(t)
 	d.NewFirmware = apitest.CrashesLater
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	s.releases = releases(t)
 	s.golden(d, "device_update_rolled_back", "device", "update", "--version", "v0.2.0")
 }
@@ -143,7 +143,7 @@ func faultAtUpload(d *apitest.Device, fault apitest.Fault) {
 
 func TestDeviceUpdateBrokenConnection(t *testing.T) {
 	file := imageFile(t, goodImage())
-	update := func(d *apitest.Device) *session { return withToken(t, d) }
+	update := func(d *apitest.Device) *session { return tokenSession(t, d) }
 	args := []string{"device", "update", "--file", file}
 
 	d := apitest.New(t)
@@ -175,7 +175,7 @@ func TestDeviceUpdateBrokenConnection(t *testing.T) {
 
 func TestDeviceUpdateRefused(t *testing.T) {
 	d := apitest.New(t)
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	damaged := goodImage()
 	damaged[10000] = 1
 	other := goodImage()
@@ -186,7 +186,7 @@ func TestDeviceUpdateRefused(t *testing.T) {
 	} {
 		s.fails(output.ExitRefused, code, "device", "update", "--file", imageFile(t, image))
 	}
-	if n := countRequests(d, "POST", "/ota"); n != 1 { // only the device can find the damage
+	if n := count(d, "POST", "/ota"); n != 1 { // only the device can find the damage
 		t.Errorf("%d uploads", n)
 	}
 	file := imageFile(t, goodImage())
@@ -203,21 +203,21 @@ func TestDeviceUpdateRefused(t *testing.T) {
 
 func TestDeviceUpdateBySomeoneElse(t *testing.T) {
 	d := apitest.New(t)
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	file := imageFile(t, goodImage())
 	other := func(d *apitest.Device) {
 		d.Info.Firmware.Build, d.Info.Firmware.Slot = "ffffffffffffffff", "ota_1"
 	}
 	d.Next(apitest.Pass, apitest.Pass, apitest.Pass, thenChange(d, other))
 	s.fails(output.ExitUpdate, "other_build", "device", "update", "--file", file)
-	if n := countRequests(d, "POST", "/ota"); n != 0 {
+	if n := count(d, "POST", "/ota"); n != 0 {
 		t.Errorf("%d uploads", n)
 	}
 }
 
 func TestDeviceUpdateReleases(t *testing.T) {
 	d := apitest.New(t)
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	server := releasetest.Serve(t)
 	s.releases = server.Source(t.TempDir())
 	s.fails(output.ExitError, "no_release", "device", "update")
@@ -243,7 +243,7 @@ func TestDeviceUpdateReleases(t *testing.T) {
 
 func TestDeviceUpdateInterrupted(t *testing.T) {
 	d := apitest.New(t)
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	ctx, cancel := context.WithCancel(t.Context())
 	wait := s.clock.Wait
 	s.clock.Wait = func(ctx context.Context, pause time.Duration) error {

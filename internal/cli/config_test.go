@@ -13,8 +13,8 @@ import (
 	"github.com/andyshinn/lumicore-cli/internal/output"
 )
 
-// withToken is on with the token of the device.
-func withToken(t *testing.T, d *apitest.Device) *session {
+// tokenSession is on with the token of the device. Unlike withToken it stays in this folder, with the golden files.
+func tokenSession(t *testing.T, d *apitest.Device) *session {
 	t.Helper()
 	s := on(t, d)
 	s.env["LUMICORE_TOKEN"] = apitest.Token
@@ -24,15 +24,6 @@ func withToken(t *testing.T, d *apitest.Device) *session {
 func configOf(d *apitest.Device) (config apitest.Config) {
 	d.Update(func(d *apitest.Device) { config = d.Config })
 	return config
-}
-
-func countRequests(d *apitest.Device, method, path string) (n int) {
-	for _, r := range d.Requests() {
-		if r.Method == method && r.Path == path {
-			n++
-		}
-	}
-	return n
 }
 
 func TestConfigGet(t *testing.T) {
@@ -51,12 +42,12 @@ func TestConfigNeedsAnETag(t *testing.T) {
 	d := apitest.New(t)
 	text, _ := json.Marshal(d.Config)
 	d.Next(apitest.Answer(200, nil, string(text)))
-	withToken(t, d).fails(output.ExitError, "bad_answer", "config", "set", "led_count=1")
+	tokenSession(t, d).fails(output.ExitError, "bad_answer", "config", "set", "led_count=1")
 }
 
 func TestConfigSet(t *testing.T) {
 	d := apitest.New(t)
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	s.golden(d, "config_set", "config", "set", "led_count=30", "device_name=a = 1", "mdns_enabled=false", "clock_pin=-1")
 	c := configOf(d)
 	if c.LEDCount != 30 || c.DeviceName != "a = 1" || c.MDNSEnabled || len(c.Relays) != 1 {
@@ -71,14 +62,14 @@ func TestConfigSet(t *testing.T) {
 
 func TestConfigSetRefused(t *testing.T) {
 	d := apitest.New(t)
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	for _, args := range [][]string{
 		{}, {"led_count"}, {"=1"}, {"led_count=1", "led_count=2"}, {"leds=1"}, {"led_count=x"}, {"led_count="}, {"led_count=1 2"},
 		{"led_count=\"1\""}, {"mdns_enabled=1"}, {"relays=[]"},
 	} {
 		s.fails(output.ExitUsage, "usage", append([]string{"config", "set"}, args...)...)
 	}
-	if n := countRequests(d, "PUT", "/config"); n != 0 {
+	if n := count(d, "PUT", "/config"); n != 0 {
 		t.Errorf("%d changes were sent", n)
 	}
 	s.golden(d, "config_set_refused", "config", "set", "led_count=30", "data_pin=6")
@@ -91,7 +82,7 @@ func TestConfigSetRefused(t *testing.T) {
 // Someone else saves a config after this command has read it.
 func TestConfigConflict(t *testing.T) {
 	d := apitest.New(t)
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	file := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(file, []byte(s.must("config", "get", "--json").out), 0o600); err != nil {
 		t.Fatal(err)
@@ -109,9 +100,9 @@ func TestConfigConflict(t *testing.T) {
 
 func TestConfigSetRestart(t *testing.T) {
 	d := apitest.New(t)
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	s.golden(d, "config_set_restart", "config", "set", "led_count=30", "--restart")
-	if n := countRequests(d, "POST", "/restart"); n != 1 { // the second one changed nothing
+	if n := count(d, "POST", "/restart"); n != 1 { // the second one changed nothing
 		t.Errorf("%d restarts", n)
 	}
 	d.Update(func(d *apitest.Device) { d.Info.Firmware.Confirmed = false })
@@ -123,7 +114,7 @@ func TestConfigSetRestart(t *testing.T) {
 
 func TestConfigApply(t *testing.T) {
 	d := apitest.New(t)
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	s.input = s.must("config", "get", "--json").out
 	if r := s.must("config", "apply", "-"); !strings.Contains(r.err, "No differences") {
 		t.Error(r.err)
@@ -132,9 +123,9 @@ func TestConfigApply(t *testing.T) {
 	s.input = strings.Replace(s.input, `"pin": 12`, `"pin": 13.0e0`, 1)
 	s.input = strings.Replace(s.input, `"current_limit_ma": 400`, `"current_limit_ma": 4e2`, 1) // the same
 	s.input = strings.Replace(s.input, `"white_position": "auto",`, ``, 1)
-	before := countRequests(d, "PUT", "/config")
+	before := count(d, "PUT", "/config")
 	s.golden(d, "config_apply_dry_run", "config", "apply", "-", "--dry-run")
-	if countRequests(d, "PUT", "/config") != before {
+	if count(d, "PUT", "/config") != before {
 		t.Error("--dry-run sent the config")
 	}
 	s.input = strings.NewReplacer("13.0e0", "13", "4e2", "400").Replace(s.input)
@@ -153,7 +144,7 @@ func TestConfigApply(t *testing.T) {
 
 func TestConfigApplyBadFile(t *testing.T) {
 	d := apitest.New(t)
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	for text, want := range map[string]string{
 		"":                       "no JSON",
 		"[]":                     "not a JSON object",
@@ -178,7 +169,7 @@ func TestConfigApplyBadFile(t *testing.T) {
 // editing is a session in a terminal, whose user makes each of the edits when the editor opens.
 func editing(t *testing.T, d *apitest.Device, edits ...func(string) string) *session {
 	t.Helper()
-	s := withToken(t, d)
+	s := tokenSession(t, d)
 	s.terminal = true
 	folder := t.TempDir()
 	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
@@ -242,7 +233,7 @@ func TestConfigEdit(t *testing.T) {
 		t.Errorf("got %+v, %d files left", r, filesLeft(t))
 	}
 	r = editing(t, d, unchanged).must("config", "edit")
-	if r.out != "Nothing was changed\n" || countRequests(d, "PUT", "/config") != 1 || filesLeft(t) != 0 {
+	if r.out != "Nothing was changed\n" || count(d, "PUT", "/config") != 1 || filesLeft(t) != 0 {
 		t.Errorf("got %+v", r)
 	}
 }
@@ -292,7 +283,7 @@ func TestConfigEditConflict(t *testing.T) {
 
 func TestConfigEditNeeds(t *testing.T) {
 	d := apitest.New(t)
-	withToken(t, d).fails(output.ExitUsage, "usage", "config", "edit") // no terminal, and JSON
+	tokenSession(t, d).fails(output.ExitUsage, "usage", "config", "edit") // no terminal, and JSON
 	s := editing(t, d)
 	s.env["LUMICORE_TOKEN"] = "wrong"
 	if r := s.run("config", "edit"); r.exit != output.ExitToken { // before the editor opens

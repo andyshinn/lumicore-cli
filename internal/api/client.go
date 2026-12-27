@@ -115,6 +115,8 @@ type Request struct {
 	// Progress is told how many bytes of the body were sent, from 0 again with each try. It is called by
 	// another goroutine, but never after Do has returned.
 	Progress func(sent int64)
+	// Once: send it only once, also if the device is busy. For what must not come later than meant.
+	Once bool
 }
 
 func (r Request) reads() bool { return r.Method == http.MethodGet }
@@ -136,7 +138,7 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 	defer c.mu.Unlock()
 	for try := 0; ; try++ {
 		answer, err := c.try(ctx, req)
-		if err == nil || try == maxRetries || !canRetry(err) {
+		if err == nil || req.Once || try == maxRetries || !canRetry(err) {
 			return answer, err
 		}
 		pause := firstWait << try
