@@ -10,6 +10,7 @@ To store one as a profile:
   lumicore profile add shelf-v1-2 --host 192.0.2.12:8080
 --- stderr
 Looking for devices...
+If one is missing, look for longer: lumicore device discover --wait 30s
 $ lumicore device discover --json
 {
   "devices": [

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andyshinn/lumicore-cli/internal/discover"
 	"github.com/andyshinn/lumicore-cli/internal/output"
@@ -34,6 +35,20 @@ func TestDeviceDiscoverNothing(t *testing.T) {
 	s := newSession(t)
 	s.devices = []discover.Device{} // as Browse returns it
 	s.golden(nil, "device_discover_nothing", "device", "discover")
+}
+
+func TestDeviceDiscoverWait(t *testing.T) {
+	s := newSession(t)
+	s.devices = []discover.Device{found("0102a3040abc", "Lumicore", "192.0.2.10", 80)}
+	if r := s.must("device", "discover"); s.waited != 0 || !strings.Contains(r.err, "--wait 30s") {
+		t.Errorf("waited %v, %s", s.waited, r.err)
+	}
+	if r := s.must("device", "discover", "--wait", "1m30s"); s.waited != 90*time.Second || !strings.Contains(r.err, "for 1m30s") || strings.Contains(r.err, "--wait") {
+		t.Errorf("waited %v, %s", s.waited, r.err)
+	}
+	for _, wrong := range []string{"", "0s", "-5s", "999ms", "10m1s", "10", "soon"} {
+		s.fails(output.ExitUsage, "usage", "device", "discover", "--wait="+wrong)
+	}
 }
 
 func TestDeviceDiscoverFails(t *testing.T) {

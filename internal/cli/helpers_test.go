@@ -37,6 +37,7 @@ type session struct {
 	edit      func(text string) string // what the user does in the editor
 	devices   []discover.Device        // what is in the network
 	browseErr error
+	waited    time.Duration // for devices
 }
 
 func newSession(t *testing.T) *session {
@@ -124,7 +125,8 @@ func (s *session) streams(out, err *bytes.Buffer) Env {
 			return os.WriteFile(path, []byte(s.edit(string(text))), 0o600)
 		},
 		OS: "darwin", // for the golden files, on each system
-		Browse: func(context.Context, discover.Log) ([]discover.Device, error) {
+		Browse: func(_ context.Context, wait time.Duration, _ discover.Log) ([]discover.Device, error) {
+			s.waited = wait
 			return s.devices, s.browseErr
 		},
 		Streams: output.Streams{

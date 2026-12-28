@@ -73,6 +73,8 @@ lumicore profile add desk --host 192.168.1.40
 lumicore profile use desk
 ```
 
+A device that is slow or just restarting can be missing from the list. `lumicore device discover --wait 30s` looks for longer.
+
 Control it:
 
 ```bash

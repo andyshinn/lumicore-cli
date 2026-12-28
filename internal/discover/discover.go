@@ -49,11 +49,14 @@ type Device struct {
 type Log func(format string, args ...any)
 
 // Browse looks for devices for the time of Window, and while there is none, up to Longest. Finding none is not
-// an error, but not being able to ask is.
-func Browse(ctx context.Context, log Log) ([]Device, error) {
+// an error, but not being able to ask is. If wait is not 0, it looks for exactly that time instead.
+func Browse(ctx context.Context, wait time.Duration, log Log) ([]Device, error) {
 	n, err := open(log)
 	if err != nil {
 		return nil, err
+	}
+	if wait != 0 {
+		return n.browse(ctx, wait, wait)
 	}
 	return n.browse(ctx, Window, Longest)
 }

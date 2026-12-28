@@ -54,7 +54,7 @@ Commands for several devices at once, a full-screen interface, playlists, plugin
 | `preset list`, `save <name> [--transition-ms N]`, `apply <name> [--transition-ms N]`, `rename <old> <new>`, `delete <name>` | FW §6.7 (§2.3) |
 | `relay list`, `relay set <n> <on\|off>` | FW §6.2 |
 | `config get [key]`, `config set <key=value>... [--restart]` **T**, `config edit [--restart]` **T**, `config apply <file> [--restart \| --dry-run]` **T** | Device config (§5.3) |
-| `device discover` | Lists devices found with mDNS (§5.2) |
+| `device discover [--wait TIME]` | Lists devices found with mDNS (§5.2) |
 | `device info`, `device restart` **T** | `restart` ends when the device answers again, after 60 s at most |
 | `device update [--version V \| --pre \| --file F]` **T** | Update over Wi-Fi (§5.4) |
 | `usb list` | Serial ports |
@@ -256,7 +256,8 @@ on Linux: without cgo, Go does not use the system's mDNS there.
   after a burst made for the test, 3 s found the board in 0 of 4 runs, and the longer time in 4 of 4. Its `.local` name took 5.0 to 5.3 s.
   So `discover` ends after 3 s only if a device was complete before the question at 2 s. Otherwise it goes on until it has asked once more after the
   first complete device, or until 10 s: a first answer at 2.5 s ends it at 4 s, and with none it asks ten times. A `.local` name also gets 10 s.
-  If one device answers in time and another one does not, the other one is still missing.
+  If one device answers in time and another one does not, the other one is still missing. `--wait 30s` looks for exactly that time, from 1 s to 10 min,
+  whatever answers. Without it, a note after the list says so.
 - The time limit of a request starts when it is connected. Finding the address of a `.local` name (10 s) and connecting (5 s) have their own.
 - There are no questions over IPv6, because the firmware has no IPv6 address.
 - Answers from outside of the networks of this computer are dropped (RFC 6762 §11).

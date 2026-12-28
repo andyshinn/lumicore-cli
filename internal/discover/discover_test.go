@@ -298,6 +298,29 @@ func TestLateAnswers(t *testing.T) {
 	}
 }
 
+// With window and longest the same, as for --wait, a device is found that starts long after the first one.
+func TestWaitsForTheWholeTime(t *testing.T) {
+	t.Parallel()
+	n := fakeNetwork(t, func(n int, _ *dns.Msg) []*dns.Msg {
+		switch n {
+		case 0:
+			return []*dns.Msg{announce(t, "Desk", "desk.local.", "192.0.2.10", "id="+idA)}
+		case 4:
+			return []*dns.Msg{announce(t, "Shelf", "shelf.local.", "192.0.2.11", "id="+idB)}
+		}
+		return nil
+	})
+	const wait = 5*pause + pause/2
+	start := time.Now()
+	got, err := n.browse(t.Context(), wait, wait)
+	if err != nil || len(got) != 2 {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if took := time.Since(start); took < wait {
+		t.Errorf("ends after %v", took)
+	}
+}
+
 // The only device says goodbye within the window, and another one answers after it.
 func TestLateAnswerAfterGoodbye(t *testing.T) {
 	t.Parallel()

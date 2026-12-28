@@ -1,10 +1,11 @@
-Usage: lumicore device discover
+Usage: lumicore device discover [flags]
 
 List the devices on the network.
 
 Devices are found with mDNS. This takes 3 seconds, or longer if the first answer
-comes late, up to 10. Several can have the same name, and a host name can move
-from one to another: only the ID says which device it is.
+comes late, up to 10. A device that is slow or restarts in that time can be
+missing: --wait looks for longer. Several can have the same name, and a host
+name can move from one to another: only the ID says which device it is.
 
 Flags:
   -h, --help               Show context-sensitive help.
@@ -15,3 +16,6 @@ Flags:
       --json               Write JSON ($LUMICORE_JSON=1).
       --yes                Do not ask before deleting or replacing something.
       --debug              Show the requests on stderr, without the token.
+
+      --wait=TIME          Look for this long, such as 30s, also after devices
+                           have answered.
