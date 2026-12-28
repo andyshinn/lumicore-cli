@@ -46,6 +46,10 @@ func TestDeviceDiscoverWait(t *testing.T) {
 	if r := s.must("device", "discover", "--wait", "1m30s"); s.waited != 90*time.Second || !strings.Contains(r.err, "for 1m30s") || strings.Contains(r.err, "--wait") {
 		t.Errorf("waited %v, %s", s.waited, r.err)
 	}
+	s.devices = nil
+	if r := s.must("device", "discover", "--wait", "2m"); strings.Contains(r.err, "--wait") || !strings.Contains(r.err, "Try it again.") {
+		t.Errorf("got %s", r.err)
+	}
 	for _, wrong := range []string{"", "0s", "-5s", "999ms", "10m1s", "10", "soon"} {
 		s.fails(output.ExitUsage, "usage", "device", "discover", "--wait="+wrong)
 	}

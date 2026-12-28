@@ -73,18 +73,22 @@ func (c *DeviceDiscoverCmd) Run(app *App) error {
 		}
 	})
 	if err == nil && len(devices) == 0 {
-		app.whyNone()
+		app.whyNone(wait)
 	} else if err == nil && wait == 0 {
 		app.Out.Note("If one is missing, look for longer: lumicore device discover --wait 30s")
 	}
 	return err
 }
 
-func (a *App) whyNone() {
+func (a *App) whyNone(wait time.Duration) {
+	again := "Try it again."
+	if wait == 0 {
+		again = "Try it again, with --wait 30s."
+	}
 	a.Out.Note("Possible reasons:")
 	a.Out.Note("- The device is off, or not in this Wi-Fi yet.")
 	a.Out.Note("- It is in another network than this computer, such as one for guests. mDNS does not go from one to the other.")
-	a.Out.Note("- The Wi-Fi loses or delays mDNS when it is busy. Try it again, with --wait 30s.")
+	a.Out.Note("- The Wi-Fi loses or delays mDNS when it is busy. %s", again)
 	a.Out.Note("- A firewall or VPN on this computer, or the router, blocks mDNS (UDP port 5353).")
 	a.Out.Note("- mdns_enabled is off in the config of the device. Its address, from the router for example, still works with --host.")
 	if a.env.OS == "darwin" {
